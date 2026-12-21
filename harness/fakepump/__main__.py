@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--status", default="")
             s.add_argument("--keystore", default="")
             _policy_args(s)
-        s.add_argument("--flow", choices=("watch", "simple", "open"), default="watch")
+        s.add_argument("--flow", choices=("rebond", "simple", "open"), default="rebond")
         s.add_argument("--step", default="0x12", help="the step to wait for (0x10, 0x11, 0x12 or any)")
         s.add_argument("--mtu", type=int, default=None, help="ask for this ATT MTU before the exchange")
         s.add_argument("--legacy", action="store_true", help="bond with LE legacy pairing, not Secure Connections")

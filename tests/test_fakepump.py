@@ -154,7 +154,7 @@ class Bridge(unittest.IsolatedAsyncioTestCase):
     async def test_the_watchs_way_bond_disconnect_reconnect_exchange(self):
         from harness.fakepump import probe
         (host,) = await self.start_mobi()
-        result = await probe.run(self.central(host), flow="watch", step=0x12, timeout=5, need_name=False,
+        result = await probe.run(self.central(host), flow="rebond", step=0x12, timeout=5, need_name=False,
                                  say=lambda _s: None)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["advert"]["step"], "0x12")
@@ -184,7 +184,7 @@ class Bridge(unittest.IsolatedAsyncioTestCase):
     async def test_after_bond_disconnect_policy(self):
         from harness.fakepump import probe
         (host,) = await self.start_mobi(after_bond_disconnect="NotDiscoverable")
-        result = await probe.run(self.central(host), flow="watch", timeout=2, need_name=False, say=lambda _s: None)
+        result = await probe.run(self.central(host), flow="rebond", timeout=2, need_name=False, say=lambda _s: None)
         self.assertFalse(result["ok"])
         self.assertEqual(self.pump.state, "NotDiscoverable")
         # On netsim the reconnect finds nothing connectable (verified there). Bumble's software controller connects

@@ -1,11 +1,10 @@
-"""A Bumble central that checks the fake Mobi the way Rockit's watch pairs with a Mobi, short of J-PAKE.
+"""A Bumble central that checks the fake Mobi as an app would pair with one, short of J-PAKE.
 
-The watch's pairing app (Rockit `watch/apps/rockit/pair/src/tandem.rs`) connects, asks for an encrypted bonded link
-(Just Works), disconnects, reconnects, discovers, subscribes and runs the pairing exchange on the new link. The probe
-does the same up to the first exchange: in place of J-PAKE's first round (no Python EC-J-PAKE here) it sends an
-unsigned ApiVersionRequest on CurrentStatus and checks faketandem's ApiVersionResponse comes back as notifications.
+It connects, asks for an encrypted bonded link (Just Works), disconnects, reconnects, discovers, subscribes and runs an
+exchange on the new link: in place of J-PAKE's first round (no Python EC-J-PAKE here) it sends an unsigned
+ApiVersionRequest on CurrentStatus and checks faketandem's ApiVersionResponse comes back as notifications.
 
-    flow "watch"   scan, connect, bond, disconnect, reconnect, encrypt with the bond's key, then the exchange
+    flow "rebond"  scan, connect, bond, disconnect, reconnect, encrypt with the bond's key, then the exchange
     flow "simple"  scan, connect, bond, then the exchange on that link
     flow "open"    scan, connect, the exchange with no bond at all
 """
@@ -173,7 +172,7 @@ async def _round_trip(peer, characteristic, queue: asyncio.Queue, opcode: int, a
     return out
 
 
-async def run(device, *, flow: str = "watch", step: int | None = 0x12, mtu: int | None = None,
+async def run(device, *, flow: str = "rebond", step: int | None = 0x12, mtu: int | None = None,
               timeout: float = 30.0, legacy: bool = False, need_name: bool = True, say=print) -> dict:
     """The probe on a powered-off Bumble central `device` (netsim or a LocalLink). Returns what it saw; a step
     that fails ends it with `ok: false`, `failed_at` and `error`.
@@ -204,7 +203,7 @@ async def run(device, *, flow: str = "watch", step: int | None = 0x12, mtu: int 
         say(f"found {entry.get('name')} at step 0x{entry['step']:02x}; connecting")
         stage = "connect"
         conn = await device.connect(address, timeout=timeout)
-        if flow in ("watch", "simple"):
+        if flow in ("rebond", "simple"):
             stage = "bond"
             keys: list = []
             conn.on("pairing", keys.append)
@@ -212,7 +211,7 @@ async def run(device, *, flow: str = "watch", step: int | None = 0x12, mtu: int 
             result["bond"] = {"encrypted": bool(conn.encryption), "sc": bool(getattr(conn, "sc", False)),
                               "just_works": bool(keys) and not (keys[0].ltk or keys[0].ltk_central).authenticated}
             say(f"bonded: {result['bond']}")
-        if flow == "watch":
+        if flow == "rebond":
             stage = "disconnect after the bond"
             await asyncio.wait_for(conn.disconnect(), timeout)
             say("disconnected after the bond (as the watch's pairing app does); reconnecting")
@@ -242,7 +241,7 @@ async def run(device, *, flow: str = "watch", step: int | None = 0x12, mtu: int 
         return result
     result["ok"] = bool(result["exchange"].get("ok")) and (
         flow == "open" or result.get("bond", {}).get("encrypted", False)) and (
-        flow != "watch" or result["reconnect"]["encrypted"])
+        flow != "rebond" or result["reconnect"]["encrypted"])
     return result
 
 

@@ -378,8 +378,8 @@ def add_arguments(sp: argparse.ArgumentParser) -> None:
     g = sp.add_argument_group("fetch")
     g.add_argument("--source", action="store_true", help="go build the pinned tag instead of downloading it")
     g = sp.add_argument_group("probe, watch, selftest")
-    g.add_argument("--flow", choices=("watch", "simple", "open"), default="watch",
-                   help="watch: bond, disconnect, reconnect, then the exchange (the watch's way); simple: on one link; "
+    g.add_argument("--flow", choices=("rebond", "simple", "open"), default="rebond",
+                   help="rebond: bond, disconnect, reconnect, then the exchange; simple: on one link; "
                         "open: no bond")
     g.add_argument("--step", default="0x12", help="the advertised step to wait for (0x10, 0x11, 0x12, any)")
     g.add_argument("--mtu", type=int, default=None, help="ask for this ATT MTU first")
