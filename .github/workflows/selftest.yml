@@ -1,0 +1,28 @@
+# The harness itself, with no controlX2: unit tests, then the simulated pump behind its Bluetooth peripheral, read by a
+# test central on an in-process link (no emulator).
+name: Selftest
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: ./install.sh
+      - name: Unit tests
+        run: .venv/bin/python -m unittest discover -s tests -t . -v
+      - name: The simulated pump (faketandem's pinned release)
+        run: ./bin/ch pump selftest

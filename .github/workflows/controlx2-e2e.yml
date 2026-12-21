@@ -1,0 +1,280 @@
+# controlX2 built from source, then set up and used on an Android emulator against a simulated Tandem Mobi: the scripted
+# stages (`ch e2e`), then a sandboxed Claude agent that tests what the change says (ci/agent-run.sh), then the report,
+# the osaid-review-result artifact and, when asked, a comment on the PR.
+#
+#   gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f controlx2=main
+#   gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f controlx2=<PR link> -f post_comment=true
+#   gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f pumpx2=<pumpX2 PR link>
+#
+# Secrets (both optional): ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN for the agent; HARNESS_APP_ID and
+# HARNESS_APP_KEY, a GitHub App with Pull requests: write on the repositories under test, for the comment.
+# The build job runs the change's own Gradle code, so it gets no secret.
+name: controlX2 e2e
+run-name: "controlX2 e2e: ${{ inputs.controlx2 || 'main' }}${{ inputs.pumpx2 && format(' + pumpX2 {0}', inputs.pumpx2) || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      controlx2:
+        description: "controlX2: branch, tag, commit, #N or a PR link"
+        type: string
+        default: main
+      pumpx2:
+        description: "Also build pumpX2 from this branch, tag, commit or PR link (blank: the release controlX2 pins)"
+        type: string
+        default: ""
+      agent:
+        description: "Run the agentic test after the scripted one"
+        type: boolean
+        default: true
+      agent_instructions:
+        description: "Extra focus for the agent"
+        type: string
+        default: ""
+      agent_minutes:
+        description: "Agent time limit (minutes)"
+        type: number
+        default: 20
+      claude_model:
+        description: "Claude model for the agent (sonnet, opus, haiku, or a model ID)"
+        type: string
+        default: sonnet
+      stages:
+        description: "Only these scripted stages and the ones they need, comma-separated (blank: all)"
+        type: string
+        default: ""
+      scenario:
+        description: "Pump history before the app connects: a faketandem scenario, e.g. recent-doses (blank: none)"
+        type: string
+        default: ""
+      post_comment:
+        description: "Post the result on the PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Inputs reach scripts only as environment variables, checked by ci/inputs.py.
+  IN_CONTROLX2: ${{ inputs.controlx2 }}
+  IN_PUMPX2: ${{ inputs.pumpx2 }}
+  IN_STAGES: ${{ inputs.stages }}
+  IN_SCENARIO: ${{ inputs.scenario }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      prs: ${{ steps.inputs.outputs.prs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v6
+      - run: ./install.sh
+
+      - name: Validate inputs
+        id: inputs
+        run: .venv/bin/python ci/inputs.py >> "$GITHUB_OUTPUT"
+
+      - name: Check out controlX2
+        id: src
+        run: |
+          ./bin/ch app checkout --controlx2 "$IN_CONTROLX2" --pumpx2 "$IN_PUMPX2"
+          echo "key=$(./bin/ch app key)" >> "$GITHUB_OUTPUT"
+
+      # One build per commit: a second run of the same change starts testing at once.
+      - name: The app built earlier from the same commits
+        id: apk
+        uses: actions/cache@v4
+        with:
+          path: build/app/controlx2-debug.apk
+          key: ${{ steps.src.outputs.key }}
+
+      - name: Java 21
+        if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Gradle's downloads
+        if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('controlx2/build.gradle', 'controlx2/*/build.gradle', 'controlx2/gradle/wrapper/*.properties') }}
+          restore-keys: gradle-
+
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: ./bin/ch app build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controlx2-apk-${{ github.run_id }}
+          path: |
+            build/app/controlx2-debug.apk
+            build/app/tested.json
+          retention-days: 3
+
+  e2e:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the emulator
+        if: needs.build.result == 'success'
+        uses: ./.github/actions/emulator
+
+      - uses: actions/download-artifact@v4
+        if: needs.build.result == 'success'
+        with:
+          name: controlx2-apk-${{ github.run_id }}
+          path: build/app
+
+      - name: Scripted test
+        id: scripted
+        if: needs.build.result == 'success'
+        run: |
+          set -uo pipefail
+          args=(--keep)
+          [ -z "$IN_SCENARIO" ] || args+=(--scenario "$IN_SCENARIO")
+          IFS=, read -ra only <<< "$IN_STAGES"
+          for s in "${only[@]}"; do s=$(echo "$s" | xargs); [ -z "$s" ] || args+=(--only "$s"); done
+          rc=0
+          ./bin/ch e2e "${args[@]}" || rc=$?
+          echo "run_dir=$(cat runs/.current 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          [ "$rc" -le 1 ] || exit "$rc"      # a failed stage still gets the agent, the report and the upload
+
+      - name: Is there a Claude credential?
+        id: agent_plan
+        if: ${{ !cancelled() }}
+        env:
+          HAVE: ${{ (secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '') && 'yes' || 'no' }}
+          WANT: ${{ inputs.agent }}
+        run: |
+          if [ "$WANT" != true ]; then echo "do=skipped" >> "$GITHUB_OUTPUT"
+          elif [ "$HAVE" = no ]; then
+            echo "do=missing" >> "$GITHUB_OUTPUT"
+            echo "::warning title=The agentic test did not run::add the repository secret ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN"
+          else
+            echo "do=ran" >> "$GITHUB_OUTPUT"
+            echo "timeout=$(( ${{ fromJSON(inputs.agent_minutes || '20') }} + 8 ))" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: The change under test, for the agent
+        if: steps.agent_plan.outputs.do == 'ran' && steps.scripted.outcome == 'success' && needs.build.outputs.prs != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+          PRS: ${{ needs.build.outputs.prs }}
+        run: python3 ci/pr-context.py "$RUN_DIR" $PRS
+
+      - name: Agent sandbox prerequisites
+        if: steps.agent_plan.outputs.do == 'ran' && steps.scripted.outcome == 'success'
+        run: |
+          sudo apt-get install -y -qq bubblewrap socat >/dev/null
+          # Ubuntu 24.04 keeps unprivileged user namespaces from bubblewrap unless this is off.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code >/dev/null
+
+      # No GitHub token here: the agent only drives the emulator and the pump through the harness daemon.
+      - name: Agentic test
+        id: agent
+        if: steps.agent_plan.outputs.do == 'ran' && steps.scripted.outcome == 'success'
+        timeout-minutes: ${{ fromJSON(steps.agent_plan.outputs.timeout || '30') }}
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+          IN_AGENT_MINUTES: ${{ inputs.agent_minutes }}
+          IN_AGENT_INSTRUCTIONS: ${{ inputs.agent_instructions }}
+          IN_CLAUDE_MODEL: ${{ inputs.claude_model }}
+        run: ci/agent-run.sh
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        env:
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+          AGENT: ${{ steps.agent_plan.outputs.do }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          py=.venv/bin/python; [ -x "$py" ] || py=python3     # the job may have stopped before install.sh
+          "$py" ci/finish.py "$RUN_DIR" "$RUNNER_TEMP/osaid-review-result" --agent "$AGENT" --run-url "$RUN_URL"
+          cat "$RUNNER_TEMP/osaid-review-result/comment.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: GitHub App token, for the comment
+        id: token
+        if: ${{ !cancelled() && inputs.post_comment && needs.build.outputs.prs != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.HARNESS_APP_ID }}
+          private-key: ${{ secrets.HARNESS_APP_KEY }}
+          owner: jwoglom
+
+      - name: PR comment
+        if: ${{ !cancelled() && inputs.post_comment }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PRS: ${{ needs.build.outputs.prs }}
+        run: |
+          if [ -z "$PRS" ]; then echo "::notice title=No PR comment::this run tests a branch, not a PR"
+          elif [ -z "$GH_TOKEN" ]; then
+            echo "::warning title=PR comment not posted::add the repository secrets HARNESS_APP_ID and HARNESS_APP_KEY; the comment's text is comment.md in the osaid-review-result artifact"
+          else python3 ci/comment.py "$RUNNER_TEMP/osaid-review-result/comment.md" $PRS; fi
+
+      - name: Upload the run (screenshots, steps, logs, report)
+        if: ${{ !cancelled() && steps.scripted.outputs.run_dir != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: controlx2-e2e-${{ github.run_id }}
+          path: ${{ steps.scripted.outputs.run_dir }}
+          retention-days: 14
+
+      - name: Upload osaid-review-result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: osaid-review-result
+          path: ${{ runner.temp }}/osaid-review-result
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload the harness's own logs
+        if: ${{ failure() || steps.scripted.outputs.rc != '0' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-logs-${{ github.run_id }}
+          path: |
+            build/android/*.log
+            build/radio/*.log
+            build/fakepump/*.log
+            build/fakepump/bridge.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # The job is red when a scripted stage failed or the agent broke off, after everything above was saved.
+      - name: Result
+        if: ${{ !cancelled() }}
+        env:
+          RC: ${{ steps.scripted.outputs.rc }}
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+        run: |
+          [ -z "$RUN_DIR" ] || cat "$RUN_DIR/stages.txt" 2>/dev/null || true
+          [ "$RC" = 0 ] || { echo "::error::the scripted test failed (exit ${RC:-not run})"; exit 1; }
+          [ "$AGENT_OUTCOME" != failure ] || { echo "::error::the agentic test ended with an error or ran out of time"; exit 1; }

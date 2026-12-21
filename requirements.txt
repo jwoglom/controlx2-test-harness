@@ -1,0 +1,4 @@
+pillow>=10
+# the radio (harness/radio.py) and ch pump (harness/fakepump): Bumble devices on netsim (Apache-2.0); [android]
+# brings grpcio for netsim
+bumble[android]==0.0.236

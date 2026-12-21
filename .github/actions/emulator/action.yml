@@ -1,0 +1,39 @@
+# The Linux runner's toolbox: KVM for the Android emulator, OCR, the harness's venv, and the Android emulator (with
+# netsimd), platform tools and system image, with the harness's AVD.
+name: Emulator
+description: Set up KVM, the harness and the Android emulator on an ubuntu-24.04 runner
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      shell: bash
+      run: |
+        df -h / | tail -1
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift 2>/dev/null || true
+        df -h / | tail -1
+
+    - name: Enable KVM
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        ls -l /dev/kvm
+
+    - name: System packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq tesseract-ocr >/dev/null
+
+    - uses: astral-sh/setup-uv@v6
+
+    - name: Harness
+      shell: bash
+      run: ./install.sh
+
+    - name: Android emulator, platform tools and system image
+      shell: bash
+      run: |
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+        ./bin/ch android setup

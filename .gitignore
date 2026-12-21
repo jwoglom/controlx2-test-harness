@@ -1,0 +1,11 @@
+.venv/
+runs/
+build/
+/controlx2/
+/pumpx2/
+harness.env
+.env
+__pycache__/
+*.pyc
+.DS_Store
+*.apk
