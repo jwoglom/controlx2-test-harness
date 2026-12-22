@@ -27,6 +27,8 @@ runs:
         sudo apt-get install -y -qq tesseract-ocr >/dev/null
 
     - uses: astral-sh/setup-uv@v6
+      with:
+        enable-cache: false          # the job that uses this has the secrets (controlx2-e2e.yml)
 
     - name: Harness
       shell: bash

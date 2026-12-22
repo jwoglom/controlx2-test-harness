@@ -50,6 +50,8 @@ jobs:
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false        # as in controlx2-e2e.yml: this job has the secrets
       - run: ./install.sh
 
       - name: Validate inputs

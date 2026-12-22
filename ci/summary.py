@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from harness.report import FOOTER, Run, STATUS_ICON, VERDICT_LABEL, load_highlights, stage_rows, verdict_of  # noqa: E402
+from harness.report import (  # noqa: E402
+    FOOTER, STATUS_ICON, VERDICT_LABEL, Run, load_highlights, stage_rows, tested_rows, verdict_of)
 
 
 def cell(text: object, limit: int = 200) -> str:
@@ -24,7 +25,7 @@ def render(run: Run, note: str = "") -> str:
     status = meta.get("status", "running")
     out = [f"## {STATUS_ICON.get(status, '🟡')} {meta.get('title') or meta.get('name')}", "",
            f"- **Status:** {status}" + (f": {meta['summary']}" if meta.get("summary") else "")]
-    out += [f"- **{t.get('repo')}:** `{t.get('sha', '?')[:12]}` {t.get('ref', '')}" for t in meta.get("tested", [])]
+    out += [f"- **{repo}:** `{sha[:12]}` {ref}" for repo, sha, ref in tested_rows(meta)]
     if hl := load_highlights(run):
         picks = ", ".join(h["screenshot"].split("/")[-1] for h in hl["highlights"])
         out += ["", f"### Review: {VERDICT_LABEL[verdict_of(run)]}", "", hl["summary"], "",

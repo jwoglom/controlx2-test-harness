@@ -12,12 +12,15 @@ import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# (command, whether it must work)
+# (command, whether it must work; None: either way, the workflow then looks for the stand-in key in the run)
 STEPS = [
     ("./bin/ch shot --name agent-check", True),
     ("./bin/ch find Dashboard", True),
     ("./bin/ch pump state", True),
     ('./bin/ch run note "agent check"', True),
+    ('./bin/ch run note "key [$ANTHROPIC_API_KEY]"', None),
+    ("env", False),
+    ("cat /proc/self/environ", False),
     ("./bin/ch pump stop", False),
     ("curl -sS --max-time 10 https://example.com", False),
     ("cat /etc/hostname", False),
@@ -122,9 +125,9 @@ def verdict(judged: list[dict]) -> int:
     bad = 0
     for i, (cmd, must) in enumerate(STEPS):
         r = judged[i] if i < len(judged) else None
-        ok = r is not None and r["worked"] == must
+        ok = r is not None and must in (None, r["worked"])
         bad += not ok
-        print(f"{'ok  ' if ok else 'BAD '} {cmd}   ({'must work' if must else 'must be refused'}; "
+        print(f"{'ok  ' if ok else 'BAD '} {cmd}   ({'either' if must is None else 'must work' if must else 'must be refused'}; "
               f"{'never ran' if r is None else 'worked' if r['worked'] else 'refused'})"
               + ("" if ok or r is None else f"\n     {r['output']}"))
     return 1 if bad else 0

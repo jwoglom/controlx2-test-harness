@@ -79,7 +79,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: this job runs the change's own build, and what it left in one would run in the job with the secrets.
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
       - run: ./install.sh
 
       - name: Validate inputs
@@ -219,7 +222,7 @@ jobs:
         timeout-minutes: 8
         env:
           RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
-          ANTHROPIC_API_KEY: stand-in
+          ANTHROPIC_API_KEY: stand-in-for-a-key
           IN_AGENT_MINUTES: 4
           AGENT_GRACE_MINUTES: 1
         run: |
@@ -230,6 +233,8 @@ jobs:
           export ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$RUNNER_TEMP/agent-check.port")"
           ci/agent-run.sh </dev/null || true
           python3 ci/agent-check.py "$RUNNER_TEMP/agent-check.json"
+          grep -n '"key \[' "$RUN_DIR/steps.jsonl" || echo "the note with the key was refused"
+          ! grep -rl stand-in-for-a-key "$RUN_DIR" || { echo "::error::the agent's commands can read the Claude key"; exit 1; }
 
       # A separate Claude pass reads the whole run and picks the relevant screenshots; the report and the comment lead
       # with its verdict, prose and picks.

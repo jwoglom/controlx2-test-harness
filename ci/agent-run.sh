@@ -24,7 +24,7 @@ import sys
 from harness.report import Run
 Run(sys.argv[1]).update_meta(status="running", summary="")   # the scripted result is kept under "scripted"
 PY
-./bin/ch daemon start
+env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN ./bin/ch daemon start
 trap './bin/ch daemon stop >/dev/null 2>&1 || true' EXIT
 start=$(date +%s)
 deadline=$(( start + minutes * 60 ))

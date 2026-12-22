@@ -60,6 +60,9 @@ def interpreter_dirs() -> list[str]:
     return out
 
 
+CREDENTIALS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+
+
 def settings() -> dict:
     network: dict = {"allowedDomains": [], "strictAllowlist": True, "allowUnixSockets": [str(socket_path())]}
     if platform.system() == "Linux":
@@ -78,6 +81,9 @@ def settings() -> dict:
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": False,  # --allowedTools stays the gate for what may run
             "excludedCommands": [],
+            # Commands inherit Claude Code's environment, and a run's notes and screenshots are public: what a PR's text or
+            # screen talks the agent into must not be able to print the key.
+            "credentials": {"envVars": [{"name": n, "mode": "deny"} for n in CREDENTIALS]},
             "filesystem": {
                 "allowWrite": [str(HARNESS / "runs"), str(HARNESS / "build"), *temp_dirs()],
                 "allowRead": [*temp_dirs(), *interpreter_dirs()],

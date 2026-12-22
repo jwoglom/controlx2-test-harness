@@ -305,6 +305,12 @@ def _cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|").replace("<", "&lt;")[:300]
 
 
+def tested_rows(meta: dict) -> list[tuple[str, str, str]]:
+    """(repository, commit, ref), plain names only: the list comes from the job that runs the change's own code."""
+    return [tuple(re.sub(r"[^\w#./-]", "", str(t.get(k, "?")))[:100] for k in ("repo", "sha", "ref"))
+            for t in meta.get("tested", [])]
+
+
 def render_comment(run: Run, *, run_url: str = "", columns: int = 3) -> tuple[str, list[Path]]:
     """The PR comment (images at their ./screenshots/ paths) and the screenshots it shows, in order. Screenshots are
     only ever the review's picks; everything else is in the full report."""
@@ -312,8 +318,7 @@ def render_comment(run: Run, *, run_url: str = "", columns: int = 3) -> tuple[st
     status = meta.get("status", "running")
     lines = [f"### {STATUS_ICON.get(status, '🟡')} controlX2 test run", "",
              "- **Target:** Android emulator with a simulated Mobi  "]
-    for t in meta.get("tested", []):
-        lines.append(f"- **{t.get('repo', '?').split('/')[-1]}:** `{t.get('sha', '?')[:12]}` {t.get('ref', '')}".rstrip() + "  ")
+    lines += [f"- **{repo.split('/')[-1]}:** `{sha[:12]}` {ref}  " for repo, sha, ref in tested_rows(meta)]
     lines.append(f"- **Result:** {status}")
     if run_url:
         lines.append(f"- **Full report:** {run_url}")
