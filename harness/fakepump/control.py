@@ -47,11 +47,11 @@ REPO = "jwoglom/faketandem"
 # sha256 of the release assets, so a download is checked against what was pinned here, not only against the
 # release's own SHA256SUMS. Another CH_FAKETANDEM_VERSION is checked against its SHA256SUMS.
 PINNED = {
-    "main-20261207-c140cc4": {
-        "darwin-arm64": "6140a54931d27370e3d5f7f991d9c45f8a87da442eb56e9610ef226ea5433c03",
-        "darwin-amd64": "0a8c477c030dd7b2fdbf73b0d6f97a209d356661aec77f6e8bcbe1503f615682",
-        "linux-amd64": "2a3da569608ed76e737f8d21d53e07da448c4bd457ab5dbceef83c5324633c64",
-        "linux-arm64": "5ab4d67a3951d2d63dce9d6bef293cb5d252a1b4af4ea4ed50e9e86df6a9b00b",
+    "main-20261222-284cbd4": {
+        "darwin-arm64": "fae14e394f7d7f7a1a9e3578434b525b45f4ceb5f42fd39ed880e21e35f3848b",
+        "darwin-amd64": "3764a4ff513493ae29d21cd3cf3e1941206829da45ccabb36f2af13860090768",
+        "linux-amd64": "bdf118bc092ca1fc9f506a7c36bc8232132ebea49a5b4830c6ebcf556b53f888",
+        "linux-arm64": "92c72284ae52daf26bc945c5a0259f83d3e568b2f018d60fa0bff4dca5ca6259",
     },
 }
 ACTIONS = ("fetch", "start", "stop", "status", "logs", "charger", "double-press", "off-charger", "state", "code",
