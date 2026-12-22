@@ -190,6 +190,20 @@ def install(emu, apk: Path) -> None:
     emu.grant(pkg, PERMISSIONS)
 
 
+def reinstall(emu) -> str:
+    """Install this run's own build over the app, keeping its data, as an update does (Android then sends the app
+    MY_PACKAGE_REPLACED). It takes no path: the agent may call it, and must not choose what is installed."""
+    pkg = CONFIG.get("CH_ANDROID_PACKAGE")
+    if not emu.installed(pkg):
+        raise HarnessError(f"{pkg} is not installed, so there is nothing to update")
+    before = emu.updated_at(pkg)
+    emu.install(build_dir() / APK, grant=True)
+    after = emu.updated_at(pkg)
+    if not after or after == before:
+        raise HarnessError(f"Android did not record an update of {pkg} (lastUpdateTime {after or 'unknown'})")
+    return after
+
+
 class DebugApi:
     """controlX2's debug HTTP API over `adb forward`. It is up only while the app's service runs."""
 

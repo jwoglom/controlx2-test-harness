@@ -54,6 +54,26 @@ class UiTree(unittest.TestCase):
             parse_ui_xml("ERROR: could not get idle state.")
 
 
+class Reboot(unittest.TestCase):
+    def emu(self, boot_ids):
+        emu = AndroidEmulator()
+        emu.assert_emulator = emu._settle = emu.logcat_stop = lambda: None
+        emu.logcat_path = lambda: Path("logs/logcat.txt")
+        emu.adb = unittest.mock.Mock()
+        emu.logcat_start = unittest.mock.Mock()
+        emu.booted = lambda: True
+        emu.boot_id = unittest.mock.Mock(side_effect=boot_ids)
+        return emu
+
+    def test_waits_for_a_new_boot_and_keeps_the_log(self):
+        emu = self.emu(["a", "a", "", "b"])              # still the old boot, adb not back, then the new one
+        with unittest.mock.patch("harness.android.time.sleep"):
+            emu.reboot()
+        self.assertEqual(emu.boot_id.call_count, 4)
+        emu.adb.assert_called_once_with("reboot", timeout=30)
+        emu.logcat_start.assert_called_once_with(Path("logs/logcat.txt"), clear=False)
+
+
 class UiXmlRetries(unittest.TestCase):
     """A dump with no root node (no window focused yet) is asked again, not taken as the end."""
 

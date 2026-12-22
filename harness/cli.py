@@ -1,7 +1,7 @@
 """`ch`: every stage and primitive of the controlX2 test harness as subcommands.
 
-    ch app checkout|key|build|install APK|seed|launch|api PATH        controlX2 from source, and its debug API
-    ch android setup|boot|stop|status|install APK|launch|logcat       the Android emulator (emulator-<port>)
+    ch app checkout|key|build|install APK|reinstall|seed|launch|api PATH        controlX2 from source, and its debug API
+    ch android setup|boot|reboot|stop|status|install APK|launch|logcat       the Android emulator (emulator-<port>)
     ch radio start|stop|status|scan|gatt ADDRESS                      the virtual Bluetooth radio (netsim)
     ch pump start|stop|status|charger|double-press|code|show|set|do|fault|requests|selftest   the simulated Mobi
     ch e2e [--apk APK] [--only STAGE ...] [--keep] [--plan]           the scripted test, PASS/FAIL by stage
@@ -48,6 +48,11 @@ def cmd_app(args) -> int:
         print(app.build())
     elif args.action == "install":
         app.install(driver(), Path(args.path or app.build_dir() / app.APK))
+    elif args.action == "reinstall":
+        if args.path:
+            raise HarnessError("app reinstall takes no path: it installs this run's own build")
+        when = app.reinstall(driver())
+        print(f"installed this run's build over the app, data kept (lastUpdateTime {when})")
     elif args.action == "seed":
         print(json.dumps(app.seed(driver())))
     elif args.action == "launch":
@@ -67,6 +72,8 @@ def cmd_android(args) -> int:
         emu.setup()
     elif args.action == "boot":
         emu.boot(wipe=not args.keep_data)
+    elif args.action == "reboot":
+        print(f"rebooted, data kept ({emu.reboot():.0f} s)")
     elif args.action == "stop":
         emu.stop()
     elif args.action == "status":
@@ -272,12 +279,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
         return sp
 
     s = add("app", cmd_app, "controlX2: check out, build, install, its debug API")
-    s.add_argument("action", choices=("checkout", "key", "build", "install", "seed", "launch", "api"))
+    s.add_argument("action", choices=("checkout", "key", "build", "install", "reinstall", "seed", "launch", "api"))
     s.add_argument("path", nargs="?")
     s.add_argument("--controlx2", default="", help="branch, tag, commit, #N, owner/repo#N or PR link (default main)")
     s.add_argument("--pumpx2", default="", help="build pumpX2 from this ref too (default: the release controlX2 pins)")
     s = add("android", cmd_android, "the Android emulator")
-    s.add_argument("action", choices=("setup", "boot", "stop", "status", "install", "launch", "logcat"))
+    s.add_argument("action", choices=("setup", "boot", "reboot", "stop", "status", "install", "launch", "logcat"))
     s.add_argument("path", nargs="?")
     s.add_argument("--keep-data", action="store_true")
     s.add_argument("--grant", action="store_true")

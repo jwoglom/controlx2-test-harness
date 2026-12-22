@@ -25,8 +25,8 @@ from .fakepump.control import AGENT_ACTIONS
 from .util import HarnessError, log
 
 FORWARD = {"shot", "tap", "tap-text", "swipe", "scroll", "type", "key", "home", "tree", "find", "ocr", "wait-text"}
-FORWARD_ACTIONS = {"android": {"status", "launch", "logcat"}, "radio": {"status", "scan"},
-                   "app": {"api"}, "pump": set(AGENT_ACTIONS)}
+FORWARD_ACTIONS = {"android": {"status", "launch", "logcat", "reboot"}, "radio": {"status", "scan"},
+                   "app": {"api", "reinstall"}, "pump": set(AGENT_ACTIONS)}
 LOCAL = {"run", "report", "wait"}
 PASS_ENV = ("CH_RUN", "CH_TARGET", "CH_AGENT_DEADLINE")
 MAX_MSG = 4 * 1024 * 1024

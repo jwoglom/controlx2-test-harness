@@ -1,7 +1,8 @@
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
-from harness import app
+from harness import app, cli
 from harness.util import HarnessError
 
 REPO = "jwoglom/controlX2"
@@ -22,6 +23,35 @@ class Refs(unittest.TestCase):
         for bad in ("", "-x", "a b", "a..b", "$(id)", "jwoglom/pumpX2#3", "https://example.com/x/y/pull/1", "main;id"):
             with self.assertRaises(HarnessError, msg=bad):
                 app.parse_ref(bad, REPO)
+
+
+class Reinstall(unittest.TestCase):
+    def emu(self, times, installed=True):
+        emu = mock.Mock()
+        emu.installed.return_value = installed
+        emu.updated_at.side_effect = times
+        return emu
+
+    def test_only_the_runs_own_build_and_never_an_uninstall(self):
+        emu = self.emu(["2026-01-01 10:00:00", "2026-01-01 10:05:00"])
+        self.assertEqual(app.reinstall(emu), "2026-01-01 10:05:00")
+        emu.install.assert_called_once_with(app.build_dir() / app.APK, grant=True)
+        emu.uninstall.assert_not_called()
+
+    def test_an_update_android_did_not_record_fails(self):
+        with self.assertRaises(HarnessError):
+            app.reinstall(self.emu(["same", "same"]))
+
+    def test_nothing_to_update(self):
+        emu = self.emu([], installed=False)
+        with self.assertRaises(HarnessError):
+            app.reinstall(emu)
+        emu.install.assert_not_called()
+
+    def test_the_command_takes_no_path(self):
+        with mock.patch("harness.app.reinstall") as did:
+            self.assertNotEqual(cli.main(["app", "reinstall", "/tmp/other.apk"]), 0)
+        did.assert_not_called()
 
 
 class Build(unittest.TestCase):

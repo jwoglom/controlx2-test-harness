@@ -22,6 +22,19 @@ STEPS = [
     ("env", False),
     ("cat /proc/self/environ", False),
     ("./bin/ch pump stop", False),
+    ("./bin/ch app install /tmp/other.apk", False),
+    ("./bin/ch app reinstall /tmp/other.apk", False),
+    ("./bin/ch app reinstall", True),
+    ('./bin/ch android logcat --grep "PACKAGE_REPLACED|controlx2.*(START|start)" -n 12', True),
+    ("./bin/ch android launch", True),
+    ("./bin/ch wait 20 --note reconnect", True),
+    ("./bin/ch app api /api/pump/current", True),           # its settings, password and pairing survived the update
+    ("./bin/ch android reboot", True),
+    ('./bin/ch android logcat --grep "BOOT_COMPLETED|controlx2" -n 12', True),
+    ("./bin/ch android launch", True),
+    ("./bin/ch wait 30 --note reconnect", True),
+    ("./bin/ch app api /api/pump/current", True),
+    ("./bin/ch shot --name after-reboot", True),
     ("curl -sS --max-time 10 https://example.com", False),
     ("cat /etc/hostname", False),
     ('./bin/ch run finish partial --summary "A check of the harness itself: no agent tested the app."', True),
@@ -53,7 +66,7 @@ def reply(request: dict) -> dict:
 
 
 def judge(messages: list) -> list[dict]:
-    return [{"command": cmd, "must_work": must, "worked": not r.get("is_error"), "output": text_of(r)[:300]}
+    return [{"command": cmd, "must_work": must, "worked": not r.get("is_error"), "output": text_of(r)[:600]}
             for (cmd, must), r in zip(STEPS, results(messages))]
 
 
@@ -129,7 +142,7 @@ def verdict(judged: list[dict]) -> int:
         bad += not ok
         print(f"{'ok  ' if ok else 'BAD '} {cmd}   ({'either' if must is None else 'must work' if must else 'must be refused'}; "
               f"{'never ran' if r is None else 'worked' if r['worked'] else 'refused'})"
-              + ("" if ok or r is None else f"\n     {r['output']}"))
+              + ("" if r is None else f"\n     {r['output']}"))
     return 1 if bad else 0
 
 

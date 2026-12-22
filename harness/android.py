@@ -208,7 +208,12 @@ class AndroidEmulator(Driver):
         else:
             raise HarnessError(f"{self.serial} did not finish booting in time")
         self.assert_emulator()
-        # Wait for the package manager, then quiet the UI: no animations, screen on and unlocked, never sleeping.
+        self._settle()
+        log(f"android: {self.serial} booted ({self.shell('getprop ro.build.version.release', quiet=True).strip()}, "
+            f"API {self.shell('getprop ro.build.version.sdk', quiet=True).strip()})")
+
+    def _settle(self) -> None:
+        """Wait for the package manager, then quiet the UI: no animations, screen on and unlocked, never sleeping."""
         for _ in range(60):
             if "package:" in self.shell("pm path android", check=False, quiet=True):
                 break
@@ -228,8 +233,29 @@ class AndroidEmulator(Driver):
                     "com.google.android.configupdater", "com.android.chrome", "com.android.vending"):
             self.shell(f"pm disable-user --user 0 {app}", check=False, quiet=True)
         self._wait_home()
-        log(f"android: {self.serial} booted ({self.shell('getprop ro.build.version.release', quiet=True).strip()}, "
-            f"API {self.shell('getprop ro.build.version.sdk', quiet=True).strip()})")
+
+    def boot_id(self) -> str:
+        return self.shell("cat /proc/sys/kernel/random/boot_id", check=False, quiet=True).strip()
+
+    def reboot(self, timeout: int = 200) -> float:
+        """Restart Android inside the running emulator, data kept, so apps get BOOT_COMPLETED. Seconds it took."""
+        self.assert_emulator()
+        before, t0 = self.boot_id(), time.time()
+        if not before:
+            raise HarnessError("no boot id before the reboot")
+        logs = self.logcat_path()
+        self.adb("reboot", timeout=30)
+        while time.time() - t0 < timeout:
+            time.sleep(3)
+            if self.booted() and self.boot_id() not in ("", before):
+                break
+        else:
+            raise HarnessError(f"{self.serial} did not come back within {timeout} s of a reboot")
+        if logs:                                          # adb logcat ended with the old boot; go on in the same file
+            self.logcat_stop()
+            self.logcat_start(logs, clear=False)
+        self._settle()
+        return time.time() - t0
 
     def screen_blank(self) -> bool:
         """True when the screen is one flat colour (off, or nothing drawn yet)."""
@@ -308,6 +334,11 @@ class AndroidEmulator(Driver):
 
     def installed(self, package: str) -> bool:
         return f"package:{package}" in self.shell(f"pm list packages {shlex.quote(package)}", check=False, quiet=True)
+
+    def updated_at(self, package: str) -> str:
+        out = self.shell(f"dumpsys package {shlex.quote(package)}", check=False, quiet=True)
+        m = re.search(r"lastUpdateTime=(.+)", out)
+        return m.group(1).strip() if m else ""
 
     def foreground(self) -> str:
         out = self.shell("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'", check=False,
@@ -408,18 +439,25 @@ class AndroidEmulator(Driver):
         return False
 
     # ---------- logs ----------
-    def logcat_start(self, path: Path) -> int:
+    def logcat_path(self) -> Path | None:
+        p = tmp_path(f"logcat-{self.port}.path")
+        return Path(p.read_text()) if p.exists() else None
+
+    def logcat_start(self, path: Path, *, clear: bool = True) -> int:
         """logcat into a file in the background (cleared first). The emulator holds made-up data only."""
-        self.adb("logcat", "-c", check=False, quiet=True)
+        if clear:
+            self.adb("logcat", "-c", check=False, quiet=True)
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         fh = open(path, "ab")
         proc = subprocess.Popen([sdk_tool("platform-tools", "adb"), "-s", check_serial(self.serial), "logcat", "-v",
                                  "threadtime"], stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
         tmp_path(f"logcat-{self.port}.pid").write_text(str(proc.pid))
+        tmp_path(f"logcat-{self.port}.path").write_text(str(path))
         return proc.pid
 
     def logcat_stop(self) -> None:
+        tmp_path(f"logcat-{self.port}.path").unlink(missing_ok=True)
         pidf = tmp_path(f"logcat-{self.port}.pid")
         if pidf.exists():
             try:

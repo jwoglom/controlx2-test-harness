@@ -11,12 +11,12 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(daemon._command(["--run", "/r", "android", "status"]), ("android", "status"))
 
     def test_allowed(self):
-        for ok in (["shot"], ["tap-text", "Next"], ["tree"], ["android", "launch"], ["android", "logcat", "--grep", "x"],
-                   ["app", "api", "/api/pump/current"], ["pump", "show"], ["pump", "do", "suspend"],
+        for ok in (["shot"], ["tap-text", "Next"], ["tree"], ["android", "launch"], ["android", "logcat", "--grep", "x"], ["android", "reboot"],
+                   ["app", "api", "/api/pump/current"], ["app", "reinstall"], ["pump", "show"], ["pump", "do", "suspend"],
                    ["pump", "fault", "radio_off"], ["radio", "status"]):
             self.assertTrue(daemon.allowed(ok), ok)
         for bad in (["android", "boot"], ["android", "install", "x.apk"], ["android", "setup"], ["app", "build"],
-                    ["app", "seed"], ["app", "checkout"], ["pump", "start"], ["pump", "stop"], ["pump", "fetch"],
+                    ["app", "seed"], ["app", "install", "x.apk"], ["app", "checkout"], ["pump", "start"], ["pump", "stop"], ["pump", "fetch"],
                     ["e2e"], ["daemon", "stop"], ["radio", "start"], []):
             self.assertFalse(daemon.allowed(bad), bad)
 

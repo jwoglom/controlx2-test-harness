@@ -16,7 +16,12 @@ try to work around them.
   percent=50 duration_minutes=30, tempbasal/stop, ...), `pump fault KIND [KEY=VALUE ...]`, `pump fault clear`,
   `pump requests -n 20`.
 - The app's own debug API: `app api /api/pump/current`, `app api /api/historylog/status`.
-- Commands that boot, stop, install or build are refused: the job did those outside the sandbox.
+- An app update: `app reinstall` installs this run's own build over the app and keeps its data, so Android sends the app
+  MY_PACKAGE_REPLACED, as an update does. It stops the app; wait, then look at what it does by itself before
+  `android launch`.
+- A phone restart: `android reboot` restarts Android and keeps the app and its data (BOOT_COMPLETED). It returns when
+  the home screen is back, after a minute or more. Do it only when the change calls for it.
+- Commands that boot, stop, install anything else or build are refused: the job did those outside the sandbox.
 - Time: when the minutes the prompt gives you are up, every tool result from then on carries a "TIME IS UP" note.
   Stop testing then, record what is left with `./bin/ch run note "..."`, and give your final answer. A session stopped
   before its final answer leaves the run with no findings.

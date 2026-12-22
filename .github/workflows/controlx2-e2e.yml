@@ -219,11 +219,11 @@ jobs:
       - name: The agent's sandbox and tools, with a stand-in for Claude
         id: agent_check
         if: steps.agent_plan.outputs.do == 'check' && steps.scripted.outcome == 'success'
-        timeout-minutes: 8
+        timeout-minutes: 15
         env:
           RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
           ANTHROPIC_API_KEY: stand-in-for-a-key
-          IN_AGENT_MINUTES: 4
+          IN_AGENT_MINUTES: 12
           AGENT_GRACE_MINUTES: 1
         run: |
           rm -f "$RUNNER_TEMP"/agent-check.*
