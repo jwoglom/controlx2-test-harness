@@ -36,7 +36,8 @@ gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness \
 | `post_comment` | post the result on the PR, and hide this harness's earlier comments there |
 
 The run's page shows the result; its artifacts hold `report.html`, every screenshot, the app's log, the pump's request
-log, and `osaid-review-result`, which review.osaidprojects.org can read. The app is built once per commit and cached.
+log, and `osaid-review-result`, which review.osaidprojects.org can read once it is
+[set up there](docs/osaid-review.md). The app is built once per commit and cached.
 
 ### Settings
 
