@@ -351,6 +351,15 @@ class AndroidEmulator(Driver):
                         f"KEYCODE_{name.upper()}")
         self.shell(f"input keyevent {shlex.quote(code)}", quiet=True)
 
+    def hide_keyboard(self) -> None:
+        """Put the on-screen keyboard away, if it is up. The accessibility tree lists what it covers, so a tap there
+        would type a key instead."""
+        for _ in range(3):
+            if "mInputShown=true" not in self.shell("dumpsys input_method", check=False, quiet=True):
+                return
+            self.key("KEYCODE_BACK")        # with the keyboard up, Back only closes it
+            time.sleep(1)
+
     def home(self) -> None:
         self.key("home")
 

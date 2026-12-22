@@ -232,6 +232,7 @@ class Flow:
                 time.sleep(0.6 + 0.6 * attempt)
             shown = [n.label or n.value for n in self.nodes() if "EditText" in n.role]
             if text in shown:
+                self.emu.hide_keyboard()
                 return
             log(f"e2e: typed {text} into {label!r} and the fields read {shown}; clearing it to type again")
             self.emu.key("KEYCODE_MOVE_END")

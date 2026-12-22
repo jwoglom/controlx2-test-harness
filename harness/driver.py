@@ -95,6 +95,7 @@ class Driver:
         self.swipe(x1, y1, x2, y2, duration=hold + duration)
     def type_text(self, text: str) -> None: raise NotImplementedError
     def key(self, name: str) -> None: raise NotImplementedError
+    def hide_keyboard(self) -> None: pass
     def home(self) -> None: raise NotImplementedError
 
     # accessibility (may be unavailable -> empty list)

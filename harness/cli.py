@@ -134,7 +134,9 @@ def cmd_tap(args) -> int:
 
 
 def cmd_tap_text(args) -> int:
-    x, y = driver().tap_text(args.text, exact=args.exact, index=args.index, ocr_fallback=not args.no_ocr)
+    d = driver()
+    d.hide_keyboard()
+    x, y = d.tap_text(args.text, exact=args.exact, index=args.index, ocr_fallback=not args.no_ocr)
     print(f"tapped {args.text!r} at {x},{y}")
     return 0
 
