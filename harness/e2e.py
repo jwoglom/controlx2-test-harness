@@ -98,6 +98,15 @@ def texts(nodes: list[UINode]) -> list[str]:
     return [t for n in nodes for t in (n.label, n.value) if t]
 
 
+def expander(nodes: list[UINode], title: str) -> UINode | None:
+    """The Expand button of the notification titled `title`, or of the group it is folded into: the nearest one."""
+    row = pick(nodes, title)
+    buttons = [n for n in nodes if "Expand" in (n.label, n.value) and n.h > 0]
+    if not row or not buttons:
+        return None
+    return min(buttons, key=lambda n: abs(n.center[1] - row.center[1]))
+
+
 def has(nodes: list[UINode], pattern: str) -> bool:
     rx = re.compile(pattern)
     return any(rx.search(t) for t in texts(nodes))
@@ -399,14 +408,22 @@ class Flow:
             self.tap(pattern, 25, last=True)
             return
         except StageFailed:
-            self.emu.shell("cmd statusbar expand-notifications", check=False, quiet=True)
-            time.sleep(1.5)
-            self.shot("bolus-notification", "the notification shade")
-            node = pick(self.nodes(), pattern, last=True)
-            if not node:
-                raise
-            self.emu.tap(*node.center)
-            time.sleep(1)
+            pass
+        self.emu.shell("cmd statusbar expand-notifications", check=False, quiet=True)
+        try:
+            for _ in range(4):
+                time.sleep(1.5)
+                nodes = self.nodes()
+                if node := pick(nodes, pattern, last=True):
+                    self.shot("bolus-notification", "the notification that asks to confirm it")
+                    self.emu.tap(*node.center)
+                    time.sleep(1)
+                    return
+                if not (button := expander(nodes, r"Bolus Request")):
+                    break
+                self.emu.tap(*button.center)       # Android folds an app's notifications into one, without buttons
+            raise StageFailed(f"no {pattern!r} in the app or its notifications; on screen: {self.on_screen(nodes)}")
+        finally:
             self.emu.shell("cmd statusbar collapse", check=False, quiet=True)
 
     def close_bolus(self) -> None:
@@ -609,6 +626,7 @@ class Flow:
         except RuntimeError as e:
             log(f"e2e: staging after a failure: {e}")
         try:
+            self.emu.shell("cmd statusbar collapse", check=False, quiet=True)
             self.emu.launch(self.pkg)
             self.wait_for(r"Dashboard", 60)
             self.pump_until("the app connected again", lambda s: s["auth"]["authenticated"], 120)

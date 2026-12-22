@@ -12,6 +12,18 @@ def node(label, pkg=APP, enabled=True, y=0, value=""):
     return UINode(label, value, "", "TextView", enabled, 0, y, 10, 10, pkg)
 
 
+class Notifications(unittest.TestCase):
+    """The shade of run 50936228477: controlX2's three notifications folded into one, above Android's own."""
+
+    def test_the_bolus_notifications_own_expander(self):
+        group, system = node("Expand", y=638), node("Expand", y=1179)
+        folded = [node("ControlX2", y=638), group, node("Bolus Request", y=716), node("Bolus Initiated", y=788), system]
+        self.assertIs(e2e.expander(folded, r"Bolus Request"), group)
+        own = node("Expand", y=720)
+        self.assertIs(e2e.expander([*folded, own], r"Bolus Request"), own)
+        self.assertIsNone(e2e.expander([system], r"Bolus Request"))
+
+
 class Screen(unittest.TestCase):
     def test_pick_whole_text_enabled_and_order(self):
         nodes = [node("Stop insulin", y=1), node("Deliver 0.25u bolus"), node("Deliver", enabled=False),
