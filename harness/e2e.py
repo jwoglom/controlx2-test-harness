@@ -220,15 +220,25 @@ class Flow:
         raise StageFailed(f"nothing to tap matching {pattern!r} in {timeout:.0f} s; on screen: {self.on_screen(nodes)}")
 
     def field(self, label: str, text: str) -> None:
-        """Type into the field labelled `label`, a key at a time as a person does: controlX2 rewrites the text on
-        every change, and a burst of keys arrives out of order."""
+        """Type into the field labelled `label`, a key at a time as a person does. controlX2 rewrites the text on every
+        change, and on a slow emulator a key can land twice or out of order: the field is then cleared and typed again,
+        which the log says."""
         self.tap(label)
-        for ch in text:
-            self.emu.type_text(ch)
-            time.sleep(0.4)
-        nodes = self.nodes()
-        if not any("EditText" in n.role and text in (n.label, n.value) for n in nodes):
-            raise StageFailed(f"typed {text} into {label!r}, but the screen has: {self.on_screen(nodes)}")
+        time.sleep(1.5)                     # the keyboard's animation
+        shown: list[str] = []
+        for attempt in range(3):
+            for ch in text:
+                self.emu.type_text(ch)
+                time.sleep(0.6 + 0.6 * attempt)
+            shown = [n.label or n.value for n in self.nodes() if "EditText" in n.role]
+            if text in shown:
+                return
+            log(f"e2e: typed {text} into {label!r} and the fields read {shown}; clearing it to type again")
+            self.emu.key("KEYCODE_MOVE_END")
+            for _ in range(8):
+                self.emu.key("KEYCODE_DEL")
+            time.sleep(1)
+        raise StageFailed(f"typed {text} into {label!r} three times, and the fields read {shown}")
 
     def units_shown(self, timeout: float = 60) -> str:
         """The dashboard's insulin figure once it is the pump's own, which counts whole units down as basal runs."""

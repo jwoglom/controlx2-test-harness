@@ -56,7 +56,7 @@ DEFAULTS = {
     "CH_RADIO_INSTANCE": "0",                       # netsimd's instance; 2 or more keeps this harness's air apart
     # ---- the fake pump: faketandem behind a Bumble peripheral on netsim (ch pump; docs/fake-pump.md) ----
     "CH_FAKETANDEM_VERSION": "main-20261207-c140cc4",   # the faketandem release run (GPL-3.0: run, never vendored)
-    "CH_FAKETANDEM_REF": "76252e03e98337128fab231166bf9b7dc3734340",   # a commit to build with Go instead of the
+    "CH_FAKETANDEM_REF": "bb3ffdf4e3c58b1b93c6b03df787ce18a6f4ae2a",   # a commit to build with Go instead of the
                                                     #   release: the first whose home screen and CGM answers follow the
                                                     #   pump. Blank it once a release has that, and pin the release above
     "CH_FAKETANDEM_BIN": "",                        # a faketandem binary to run instead of the release

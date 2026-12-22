@@ -144,6 +144,7 @@ class FakeMobi:
         self.link: VirtualLink | None = None
         self.link_ready = asyncio.Event()
         self.advertising: dict = {"on": False}
+        self.radio_on = True
         self.events: collections.deque = collections.deque(maxlen=40)
         self.counts = collections.Counter()
         self.ready = False
@@ -235,6 +236,7 @@ class FakeMobi:
                 return
             try:
                 st = await asyncio.to_thread(self.api.pairing_state)
+                radio_on = await asyncio.to_thread(self.api.radio_on)
                 failures = 0
                 if not self.faketandem_up:
                     self.faketandem_up = True
@@ -246,6 +248,10 @@ class FakeMobi:
                     self._event("faketandem_gone", error=str(e)[:200])
                     await self._stop_advertising()
                 continue
+            if radio_on != self.radio_on:
+                self.radio_on = radio_on
+                self._event("radio", on=radio_on)
+                await (self._advertise() if radio_on else self._stop_advertising())
             if st != self.state:
                 self._event("pairing_state", was=self.state, now=st)
                 self.state = st
@@ -257,7 +263,7 @@ class FakeMobi:
     async def _advertise(self) -> None:
         from bumble.device import AdvertisingType
         async with self._adv_lock:
-            if self.connection is not None or not self.faketandem_up or self._stopping:
+            if self.connection is not None or not self.faketandem_up or self._stopping or not self.radio_on:
                 return
             adv, scan, connectable = advertising_payload(self.name, self.state, manufacturer_bytes(self.state))
             kind = (AdvertisingType.UNDIRECTED_CONNECTABLE_SCANNABLE if connectable
@@ -342,6 +348,8 @@ class FakeMobi:
         self.link = None
         if self.info:
             self.info.attached = False
+        if reason == "radio_off":
+            self.radio_on = False       # before the poll sees it: a pump with its radio off must not advertise again
         if reason not in ("central_disconnect", "hello_only") and self.connection is connection:
             self._event("faketandem_dropped", reason=reason)
             AsyncRunner.spawn(self._drop(connection, reason))

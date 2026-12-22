@@ -212,6 +212,9 @@ class Bridge(unittest.IsolatedAsyncioTestCase):
         self.pump.drop("radio_off")
         reason = await asyncio.wait_for(gone, 3)
         self.assertEqual(reason, 0x15)                                    # the remote's power off
+        await asyncio.sleep(0.3)
+        self.assertFalse(self.mobi.advertising["on"])                     # out of reach until the radio is back
+        self.pump.radio_on = True
         await self.wait(lambda: self.mobi.advertising.get("on"), "advertising again")
 
     async def test_states_change_the_advert(self):

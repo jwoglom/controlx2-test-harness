@@ -58,6 +58,9 @@ class FaketandemAPI:
     def state(self) -> dict:
         return self._call("GET", "/api/state")
 
+    def radio_on(self) -> bool:
+        return bool((self.state().get("connection") or {}).get("radio_enabled", True))
+
     def log(self, since: int = 0) -> dict:
         """faketandem's request log after `since` (its `last_seq`): each request, response and link change in order,
         a request with its decoded fields. `oldest_seq` above `since` + 1 means records were lost to the ring."""

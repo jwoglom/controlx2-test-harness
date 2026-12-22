@@ -26,6 +26,7 @@ SERVICES = [
 class StubPump:
     def __init__(self, state: str = "PairStep2"):
         self.state = state
+        self.radio_on = True
         self.att_mtu = 23
         self.mtus: list[int] = []
         self.log: list[tuple] = []                  # (kind, detail) in arrival order
@@ -111,6 +112,7 @@ class StubPump:
 
     def drop(self, reason: str = "peripheral_shutdown") -> None:
         """faketandem ending the link (ShutdownConnection, NotDiscoverable, a fault)."""
+        self.radio_on = reason != "radio_off"
         if self.attached is not None:
             self._send(self.attached, {"type": "disconnect", "reason": reason})
             self.attached.close()
@@ -140,7 +142,8 @@ class StubPump:
                     self._json(200, {"pairingState": pump.state})
                 elif self.path == "/api/state":
                     self._json(200, {"auth": {"pairing_code": "123456", "pairing_state": pump.state},
-                                     "connection": {"connected": pump.attached is not None}})
+                                     "connection": {"connected": pump.attached is not None,
+                                                    "radio_enabled": pump.radio_on}})
                 elif self.path == "/api/transport":
                     self._json(200, {"att_mtu": pump.att_mtu})
                 else:
