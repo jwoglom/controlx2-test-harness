@@ -17,8 +17,8 @@ try to work around them.
   `pump requests -n 20`.
 - The app's own debug API: `app api /api/pump/current`, `app api /api/historylog/status`.
 - An app update: `app reinstall` installs this run's own build over the app and keeps its data, so Android sends the app
-  MY_PACKAGE_REPLACED, as an update does. It stops the app; wait, then look at what it does by itself before
-  `android launch`.
+  MY_PACKAGE_REPLACED, as an update does. Start the app first: Android tells a stopped app nothing. The
+  update ends its process; wait, then look at what comes back by itself before `android launch`.
 - A phone restart: `android reboot` restarts Android and keeps the app and its data (BOOT_COMPLETED). It returns when
   the home screen is back, after a minute or more. Do it only when the change calls for it.
 - Commands that boot, stop, install anything else or build are refused: the job did those outside the sandbox.
