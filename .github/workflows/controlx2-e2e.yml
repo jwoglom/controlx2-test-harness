@@ -1,13 +1,15 @@
 # controlX2 built from source, then set up and used on an Android emulator against a simulated Tandem Mobi: the scripted
-# stages (`ch e2e`), then a sandboxed Claude agent that tests what the change says (ci/agent-run.sh), then the report,
-# the osaid-review-result artifact and, when asked, a comment on the PR.
+# stages (`ch e2e`), then a sandboxed Claude agent that tests what the change says (ci/agent-run.sh), a separate Claude
+# review that picks the screenshots (ci/review-run.sh), report.html, comment.md, the osaid-review-result artifact and,
+# when asked, a comment on the PR.
 #
 #   gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f controlx2=main
 #   gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f controlx2=<PR link> -f post_comment=true
 #   gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f pumpx2=<pumpX2 PR link>
 #
-# Secrets (both optional): ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN for the agent; HARNESS_APP_ID and
-# HARNESS_APP_KEY, a GitHub App with Pull requests: write on the repositories under test, for the comment.
+# Secrets (all optional): ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN for the agent and the review; HARNESS_APP_ID and
+# HARNESS_APP_KEY, a GitHub App with Pull requests: write on the repositories under test, for the comment;
+# HARNESS_USER_PAT, a user's token that reaches only this repository, for the comment's screenshots.
 # The build job runs the change's own Gradle code, so it gets no secret.
 name: controlX2 e2e
 run-name: "controlX2 e2e: ${{ inputs.controlx2 || 'main' }}${{ inputs.pumpx2 && format(' + pumpX2 {0}', inputs.pumpx2) || '' }}"
@@ -229,16 +231,34 @@ jobs:
           ci/agent-run.sh </dev/null || true
           python3 ci/agent-check.py "$RUNNER_TEMP/agent-check.json"
 
+      # A separate Claude pass reads the whole run and picks the relevant screenshots; the report and the comment lead
+      # with its verdict, prose and picks.
+      - name: Review (a separate Claude pass picks the relevant screenshots)
+        if: ${{ !cancelled() && steps.agent_plan.outputs.do == 'ran' && steps.scripted.outcome == 'success' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+          IN_AGENT_INSTRUCTIONS: ${{ inputs.agent_instructions }}
+          IN_CLAUDE_MODEL: ${{ inputs.claude_model }}
+        run: ci/review-run.sh
+
+      # Writes report.html and comment.md. The screenshots go up with a user's token, which GitHub requires, and the
+      # comment itself is posted by the App.
       - name: Report
         if: ${{ !cancelled() }}
         env:
           RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
           AGENT: ${{ steps.agent_plan.outputs.do == 'check' && 'skipped' || steps.agent_plan.outputs.do }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CH_UPLOAD_TOKEN: ${{ secrets.HARNESS_USER_PAT }}
+          CH_UPLOAD_REPO: ${{ github.repository }}
         run: |
           py=.venv/bin/python; [ -x "$py" ] || py=python3     # the job may have stopped before install.sh
           "$py" ci/finish.py "$RUN_DIR" "$RUNNER_TEMP/osaid-review-result" --agent "$AGENT" --run-url "$RUN_URL"
-          cat "$RUNNER_TEMP/osaid-review-result/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          [ ! -s "$RUN_DIR/comment.md" ] || { echo "::group::comment.md"; cat "$RUN_DIR/comment.md"; echo "::endgroup::"; }
 
       - name: GitHub App token, for the comment
         id: token
@@ -251,27 +271,63 @@ jobs:
           owner: jwoglom
 
       - name: PR comment
+        id: comment
         if: ${{ !cancelled() && inputs.post_comment }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           PRS: ${{ needs.build.outputs.prs }}
         run: |
-          if [ -z "$PRS" ]; then echo "::notice title=No PR comment::this run tests a branch, not a PR"
+          if [ -z "$PRS" ]; then
+            echo "::notice title=No PR comment::this run tests a branch, not a PR"
+            echo "note=skipped: this run has no PR; its text is comment.md" >> "$GITHUB_OUTPUT"
           elif [ -z "$GH_TOKEN" ]; then
-            echo "::warning title=PR comment not posted::add the repository secrets HARNESS_APP_ID and HARNESS_APP_KEY; the comment's text is comment.md in the osaid-review-result artifact"
-          else python3 ci/comment.py "$RUNNER_TEMP/osaid-review-result/comment.md" $PRS; fi
+            echo "::warning title=PR comment not posted::no token from the App (HARNESS_APP_ID, HARNESS_APP_KEY); its text is comment.md"
+            echo "note=not posted: no token from the App; its text is comment.md" >> "$GITHUB_OUTPUT"
+          elif out=$(python3 ci/comment.py "$RUNNER_TEMP/osaid-review-result/comment.md" $PRS); then
+            echo "$out"; echo "note=$(echo "$out" | grep '^posted' | paste -sd' ')" >> "$GITHUB_OUTPUT"
+          else
+            echo "$out"; echo "note=failed (see the PR comment step's log); its text is comment.md" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        env:
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+          NOTE: ${{ steps.comment.outputs.note }}
+        run: |
+          py=.venv/bin/python; [ -x "$py" ] || py=python3
+          "$py" ci/summary.py "$RUN_DIR" --comment-note "$NOTE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the run (screenshots, steps, logs, report)
         if: ${{ !cancelled() && steps.scripted.outputs.run_dir != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: controlx2-e2e-${{ github.run_id }}
           path: ${{ steps.scripted.outputs.run_dir }}
           retention-days: 14
 
+      # Unzipped, so that they open from the run's page.
+      - name: Upload report.html
+        if: ${{ !cancelled() && steps.scripted.outputs.run_dir != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.scripted.outputs.run_dir }}/report.html
+          archive: false
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload comment.md
+        if: ${{ !cancelled() && steps.scripted.outputs.run_dir != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.scripted.outputs.run_dir }}/comment.md
+          archive: false
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Upload osaid-review-result
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: osaid-review-result
           path: ${{ runner.temp }}/osaid-review-result

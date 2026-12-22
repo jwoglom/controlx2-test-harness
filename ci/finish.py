@@ -8,6 +8,9 @@
     the agent was not asked for       works, on the scripted stages alone (and the summary says so)
     asked for, but no verdict         inconclusive
 
+The comment's and the result's verdict is then the separate review's (ci/review-run.sh), where there is one and no
+scripted stage failed (harness/report.py verdict_of).
+
 With an empty RUN_DIR (the job failed before a run began, e.g. the build) it still writes an inconclusive result, so
 that the review site shows why instead of nothing.
 """
@@ -19,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from harness.report import FOOTER, Run, render_html, result_doc, write_result  # noqa: E402
+from harness.report import FOOTER, Run, result_doc, write_result  # noqa: E402
 
 NO_RUN = ("The test did not start: the job failed before the phone emulator was up (a build error, an invalid input "
           "or a missing tool). Nothing was tested; see the job's log.")
@@ -48,7 +51,7 @@ def write_no_run(out_dir: Path, run_url: str) -> None:
     doc = result_doc("inconclusive", NO_RUN, [])
     del doc["report"]
     (out_dir / "result.json").write_text(json.dumps(doc, indent=2) + "\n")
-    lines = ["### controlX2 test: inconclusive", "", *([f"- Run: {run_url}", ""] if run_url else []), NO_RUN, "", FOOTER]
+    lines = ["### 🟡 controlX2 test run: inconclusive", "", *([f"- Run: {run_url}", ""] if run_url else []), NO_RUN, "", FOOTER]
     (out_dir / "comment.md").write_text("\n".join(lines) + "\n")
     print(f"wrote {out_dir / 'result.json'} (inconclusive: no run)")
 
@@ -67,7 +70,6 @@ def main(argv=None) -> int:
     meta = r.meta
     status, summary = combine(meta.get("scripted") or {}, meta.get("status", "running"), meta.get("summary", ""), a.agent)
     r.finish(status, summary)
-    render_html(r)
     write_result(r, Path(a.out_dir), run_url=a.run_url)
     return 0
 

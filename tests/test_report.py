@@ -3,7 +3,10 @@ import unittest
 
 from PIL import Image
 
-from harness.report import Run, render_html, result_doc, write_result, md_to_html
+from unittest import mock
+
+from harness import report
+from harness.report import Run, render_comment, render_html, result_doc, verdict_of, write_result, md_to_html
 from harness.util import HarnessError
 from tests.support import TempRuns
 
@@ -50,6 +53,46 @@ class Report(TempRuns):
         self.assertTrue((out / "report.html").exists())
         self.assertIn("https://example.invalid/run/1", (out / "comment.md").read_text())
 
+    def review(self, r: Run, verdict="works") -> None:
+        (r.path / "highlights.json").write_text(json.dumps({
+            "verdict": verdict, "summary": "The **card** is right.",
+            "highlights": [{"screenshot": "screenshots/001-android-home.png", "caption": "The [home] card | 0.2"},
+                           {"screenshot": "screenshots/999-gone.png", "caption": "gone"}]}))
+
+    def test_the_review_leads(self):
+        r = self.make_run()
+        r.finish("partial", "15 of 15.")
+        self.assertEqual(verdict_of(r), "inconclusive")
+        self.review(r)
+        self.assertEqual(verdict_of(r), "works")
+        md, files = render_comment(r, run_url="https://example.invalid/run/1")
+        self.assertIn("#### ✅ Works as expected", md)
+        self.assertIn("![The home card \\| 0.2](./screenshots/001-android-home.png)<br><sub>The [home] card \\| 0.2</sub>", md)
+        self.assertIn("1 of 2 screenshots", md)
+        self.assertEqual([f.name for f in files], ["001-android-home.png"])
+        self.assertIn("Works as expected", render_html(r).read_text())
+        r.update_meta(scripted={"status": "failed"})
+        self.assertEqual(verdict_of(r), "broken")            # the review cannot overrule a failed stage
+
+    def test_screenshots_in_the_comment(self):
+        r = self.make_run()
+        r.finish("passed", "ok")
+        self.review(r)
+        out = self.tmp / "out"
+        with mock.patch.dict("os.environ", {"CH_UPLOAD_TOKEN": "", "CH_UPLOAD_REPO": "a/b", "GITHUB_ACTIONS": ""}):
+            write_result(r, out)
+        self.assertNotIn("./screenshots/001", (out / "comment.md").read_text())      # captions alone on a PR
+        self.assertIn("(./screenshots/001-android-home.png)", (r.path / "comment.md").read_text())
+        with mock.patch.dict("os.environ", {"CH_UPLOAD_TOKEN": "t", "CH_UPLOAD_REPO": "a/b"}), \
+                mock.patch.object(report, "upload_assets", lambda files, t, repo: {f: "https://x.invalid/1" for f in files}):
+            write_result(r, out)
+            self.assertIn("(https://x.invalid/1)", (out / "comment.md").read_text())
+            self.assertEqual((out / "comment.md").read_text(), (r.path / "comment.md").read_text())
+            write_result(r, out, body="See ![it](./screenshots/002-pump-link.png)")
+            self.assertEqual((out / "comment.md").read_text(), "See ![it](https://x.invalid/1)\n")
+            with self.assertRaises(HarnessError):
+                write_result(r, out, body="![no](./screenshots/404.png)")
+
     def test_result_validation(self):
         with self.assertRaises(HarnessError):
             result_doc("fine", "", [])
@@ -67,6 +110,8 @@ class Report(TempRuns):
         self.assertIn("<h3>Verdict</h3><p>Works.</p>", html)
         self.assertIn("<li>one <code>code</code></li><li><b>two</b></li>", html)
         self.assertIn("plain &lt;tag&gt;", html)
+        self.assertIn("<tr><th>A</th></tr><tr><td>1</td></tr>", md_to_html("| A |\n|---|\n| 1 |"))
+        self.assertIn("<p><b>Bug</b></p><ul><li>x</li></ul>", md_to_html("**Bug**\n- x"))
 
 
 if __name__ == "__main__":

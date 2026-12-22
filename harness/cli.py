@@ -235,16 +235,16 @@ def cmd_run(args) -> int:
 
 
 def cmd_report(args) -> int:
-    from .report import STATUS_TO_VERDICT, render_comment, render_html, write_result
+    from .report import render_comment, render_html, write_result
     r = _run(args)
     if args.action == "html":
         print(render_html(r))
     elif args.action == "result":
+        body = Path(args.body).read_text() if args.body else None
         print(write_result(r, Path(args.out or r.path / "osaid-review-result"), verdict=args.verdict,
-                           summary=args.summary, run_url=args.run_url))
+                           summary=args.summary, run_url=args.run_url, body=body))
     elif args.action == "comment":
-        verdict = args.verdict or STATUS_TO_VERDICT.get(r.meta.get("status", ""), "inconclusive")
-        print(render_comment(r, verdict, args.summary or r.meta.get("summary", ""), run_url=args.run_url))
+        print(render_comment(r, run_url=args.run_url)[0])
     return 0
 
 
@@ -346,6 +346,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     s.add_argument("--verdict")
     s.add_argument("--summary")
     s.add_argument("--run-url", default="")
+    s.add_argument("--body", help="a markdown file to use as the comment instead of the generated one")
     s = add("daemon", cmd_daemon)
     s.add_argument("action", choices=("start", "stop", "status", "serve"))
     args = p.parse_args(argv)

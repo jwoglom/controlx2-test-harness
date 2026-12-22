@@ -4,11 +4,11 @@ A *run* is a directory under runs/ with numbered screenshots (screenshots/NNN-la
 and run.json. From a run the harness renders:
 
   * report.html: one self-contained page (inline CSS, screenshots as data: URIs, no script)
-  * comment.md: the verdict and summary as markdown, for a PR comment
+  * comment.md: the verdict, the summary and the review's screenshots as markdown, for a PR comment
   * osaid-review-result/: the generic result contract review.osaidprojects.org reads (result.json beside
     report.html and comment.md; the workflow uploads the folder as the `osaid-review-result` artifact)
 
-Run layout and the Run class follow jwoglom/trio-test-harness's harness/report.py.
+Run layout, the Run class, the report and the comment follow jwoglom/trio-test-harness's harness/report.py.
 """
 from __future__ import annotations
 
@@ -20,17 +20,22 @@ import json
 import os
 import re
 import shutil
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from .config import CONFIG
 from .util import HarnessError, log, now_slug, read_json, write_json
 
 VERDICTS = ("works", "broken", "inconclusive")
-VERDICT_LABEL = {"works": "Works as expected", "broken": "Not working as expected", "inconclusive": "Inconclusive"}
+VERDICT_LABEL = {"works": "✅ Works as expected", "broken": "❌ Not working as expected",
+                 "inconclusive": "🟡 Inconclusive"}
 STATUS_TO_VERDICT = {"passed": "works", "failed": "broken"}
 DEVICE_LABEL = {"android": "Android emulator", "pump": "Simulated pump (faketandem)",
                 "radio": "Bluetooth radio (netsim)"}
 FOOTER = "<sub>An emulator and a simulated pump with made-up data only. Draft engineering, not medical advice.</sub>"
+STATUS_ICON = {"passed": "✅", "failed": "❌"}
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -118,7 +123,7 @@ class Run:
 
 # ---------------- HTML -----------------
 
-def _thumb_b64(png: Path, max_w: int = 480) -> str:
+def _thumb_b64(png: Path, max_w: int = 640) -> str:
     from PIL import Image
     im = Image.open(png)
     if im.width > max_w:
@@ -128,6 +133,38 @@ def _thumb_b64(png: Path, max_w: int = 480) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
+def load_highlights(run: Run) -> dict | None:
+    """The separate review's verdict, prose and chosen screenshots (at most 10; ci/highlights.py), if any."""
+    try:
+        doc = json.loads((run.path / "highlights.json").read_text())
+    except (OSError, ValueError):
+        return None
+    doc["highlights"] = [h for h in doc.get("highlights", []) if (run.path / h.get("screenshot", "")).is_file()]
+    return doc if doc.get("summary") and doc.get("verdict") in VERDICTS and doc["highlights"] else None
+
+
+def verdict_of(run: Run) -> str:
+    """works, broken or inconclusive: the review's, unless the scripted test failed (no Claude pass overrules that) or
+    the harness's own setup did; without a review, from the run's status."""
+    meta = run.meta
+    scripted = (meta.get("scripted") or {}).get("status")
+    if scripted == "error" or meta.get("status") == "error":
+        return "inconclusive"
+    if scripted == "failed":
+        return "broken"
+    hl = load_highlights(run)
+    return hl["verdict"] if hl else STATUS_TO_VERDICT.get(meta.get("status", ""), "inconclusive")
+
+
+def _highlights_html(run: Run, hl: dict) -> str:
+    figs = "".join(
+        f'<figure><div class="frame"><img src="{_thumb_b64(run.path / h["screenshot"])}" '
+        f'alt="{html.escape(h.get("caption", ""))}"></div><figcaption><span>{html.escape(h.get("caption", ""))}</span>'
+        '</figcaption></figure>' for h in hl["highlights"])
+    return (f'<section class="highlights"><h2>{html.escape(VERDICT_LABEL[verdict_of(run)])}</h2>'
+            f'<div class="prose">{md_to_html(hl["summary"])}</div><div class="hl-grid">{figs}</div></section><hr>')
+
+
 def _inline_md(text: str) -> str:
     text = html.escape(text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
@@ -135,7 +172,7 @@ def _inline_md(text: str) -> str:
 
 
 def md_to_html(md: str) -> str:
-    """Just enough markdown for an agent's summary: headings, paragraphs, "- " bullets, **bold**, `code`."""
+    """Just enough markdown for an agent's summary: headings, paragraphs, "- " bullets, tables, **bold**, `code`."""
     out = []
     for block in re.split(r"\n\s*\n", (md or "").strip()):
         lines = [l.rstrip() for l in block.splitlines() if l.strip()]
@@ -153,8 +190,19 @@ def md_to_html(md: str) -> str:
                 elif items:
                     items[-1] += " " + l.strip()
             out.append("<ul>" + "".join(f"<li>{_inline_md(i)}</li>" for i in items) + "</ul>")
+        elif len(lines) > 1 and lines[0].lstrip().startswith("|") and re.fullmatch(r"[|:\-\s]+", lines[1]):
+            rows = [[c.strip() for c in l.strip().strip("|").split("|")] for l in lines[:1] + lines[2:]]
+            out.append("<table>" + "".join("<tr>" + "".join(f"<{'td' if i else 'th'}>{_inline_md(c)}</{'td' if i else 'th'}>"
+                                                             for c in r) + "</tr>" for i, r in enumerate(rows)) + "</table>")
         elif lines:
-            out.append(f"<p>{_inline_md(' '.join(l.strip() for l in lines))}</p>")
+            # a bold line straight above its bullets, as agents write them
+            head = [l for l in lines if not l.lstrip().startswith(("- ", "* "))]
+            items = lines[len(head):]
+            if items and lines[:len(head)] == head:
+                out.append(f"<p>{_inline_md(' '.join(l.strip() for l in head))}</p>"
+                           "<ul>" + "".join(f"<li>{_inline_md(l.lstrip()[2:])}</li>" for l in items) + "</ul>")
+            else:
+                out.append(f"<p>{_inline_md(' '.join(l.strip() for l in lines))}</p>")
     return "".join(out)
 
 
@@ -213,7 +261,7 @@ h1{{font-size:22px;margin:0 0 4px}} h2{{font-size:17px;margin:20px 0 8px}}
 dl{{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:16px 0;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:8px}}
 dt{{color:var(--muted)}} dd{{margin:0;word-break:break-word}}
 .summary{{white-space:pre-wrap}} .prose p,.prose ul{{margin:0 0 10px}} code{{font-size:13px}}
-table{{border-collapse:collapse;width:100%}} td{{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top;word-break:break-word}}
+table{{border-collapse:collapse;width:100%}} td,th{{text-align:left;border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top;word-break:break-word}}
 .ok td:nth-child(2){{color:#1a7f37}} .bad td:nth-child(2){{color:#cf222e;font-weight:600}} .none td{{color:var(--muted)}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}}
 figure{{margin:0;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}}
@@ -222,14 +270,17 @@ figure{{margin:0;background:var(--card);border:1px solid var(--line);border-radi
 figure.note{{align-self:start;border-left:3px solid var(--line)}}
 figcaption{{padding:8px 10px;font-size:13px;display:flex;flex-direction:column;gap:2px}}
 figcaption em{{font-style:normal;font-size:11px;color:var(--muted)}} figcaption span{{color:var(--muted)}} time{{color:var(--muted);font-size:11px}}
+.highlights h2{{font-size:19px;margin:8px 0}} hr{{border:0;border-top:1px solid var(--line);margin:24px 0}}
+.hl-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;margin-top:12px}}
 .foot{{color:var(--muted);font-size:12px;margin-top:24px}}
 </style></head><body><main>
 <h1>{html.escape(title)}</h1><span class="status">{html.escape(status)}</span>
 <dl>{fact_html}</dl>
 <p class="summary">{html.escape(meta.get('summary', ''))}</p>
+{_highlights_html(run, hl) if (hl := load_highlights(run)) else ''}
 {agent}
 {stages}
-<h2>Steps</h2>
+<h2>All steps</h2>
 <section class="grid">{''.join(cards)}</section>
 <p class="foot">Made by controlx2-test-harness on an emulator and a simulated pump with made-up data only: no real pump,
 sensor or person. Draft engineering, not medical advice.</p>
@@ -254,26 +305,118 @@ def _cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|").replace("<", "&lt;")[:300]
 
 
-def render_comment(run: Run, verdict: str, summary: str, *, run_url: str = "") -> str:
-    """The run as a PR comment. Screenshots are only in the run's artifact: this repository is private, so an image
-    hosted from it would not show to a reader of a public PR."""
+def render_comment(run: Run, *, run_url: str = "", columns: int = 3) -> tuple[str, list[Path]]:
+    """The PR comment (images at their ./screenshots/ paths) and the screenshots it shows, in order. Screenshots are
+    only ever the review's picks; everything else is in the full report."""
     meta = run.meta
-    lines = [f"### controlX2 test: {VERDICT_LABEL.get(verdict, verdict).lower()}", "", summary.strip() or "(no summary)", ""]
+    status = meta.get("status", "running")
+    lines = [f"### {STATUS_ICON.get(status, '🟡')} controlX2 test run", "",
+             "- **Target:** Android emulator with a simulated Mobi  "]
     for t in meta.get("tested", []):
-        lines.append(f"- `{t.get('repo')}` @ `{t.get('sha', '?')[:12]}` ({t.get('ref', '')})")
+        lines.append(f"- **{t.get('repo', '?').split('/')[-1]}:** `{t.get('sha', '?')[:12]}` {t.get('ref', '')}".rstrip() + "  ")
+    lines.append(f"- **Result:** {status}")
     if run_url:
-        lines.append(f"- [Run, report and screenshots]({run_url})")
-    lines.append("")
-    agent = run.path / "agent-summary.md"
-    if agent.exists() and agent.read_text().strip():
-        lines += ["#### What the agent found", "", agent.read_text().strip(), ""]
-    rows = stage_rows(meta)
-    if rows:
-        lines += ["<details><summary>Scripted stages</summary>", "", "| Stage | Result | Detail |", "|---|---|---|"]
-        lines += [f"| {n} | {r} | {_cell(d)} |" for n, r, d in rows]
-        lines += ["", "</details>", ""]
-    lines.append(FOOTER)
-    return "\n".join(lines) + "\n"
+        lines.append(f"- **Full report:** {run_url}")
+    if meta.get("summary"):
+        lines += ["", meta["summary"].strip()]
+    files: list[Path] = []
+    hl = load_highlights(run)
+    where = f"the [full report]({run_url})" if run_url else "the run's report"
+    lines += ["", f"#### {VERDICT_LABEL[verdict_of(run)]}", ""]
+    if hl:
+        lines += [hl["summary"], ""]
+        cells = []
+        for h in hl["highlights"]:
+            files.append(run.path / h["screenshot"])
+            cap = _cell(html.escape(h.get("caption", "")))
+            cells.append(f"![{re.sub(r'[][]', '', cap)}](./{h['screenshot']})<br><sub>{cap}</sub>")
+        cols = min(columns, len(cells))
+        lines += ["| " + " | ".join([" "] * cols) + " |", "|" + "---|" * cols]
+        for i in range(0, len(cells), cols):
+            row = cells[i:i + cols]
+            lines.append("| " + " | ".join(row + [" "] * (cols - len(row))) + " |")
+        total = sum(1 for s in run.steps() if s.get("screenshot"))
+        lines += ["", f"<sub>{len(cells)} of {total} screenshots chosen by a separate review pass; all steps are in {where}.</sub>"]
+    else:
+        lines += [f"<sub>No screenshot review for this run; all steps and screenshots are in {where}.</sub>"]
+    lines += ["", FOOTER]
+    return "\n".join(lines) + "\n", files
+
+
+def upload_assets(files: list[Path], token: str, repo: str) -> dict[Path, str]:
+    """Uploads images as GitHub comment attachments and returns {file: URL}. GitHub takes these uploads from user tokens
+    only, not App tokens, so CI uploads with a user's token (HARNESS_USER_PAT) and posts the comment as the App. The
+    images belong to `repo` and show to whoever can read it."""
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
+    def call(req: urllib.request.Request, what: str) -> dict:
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            raise HarnessError(f"{what}: HTTP {e.code} {e.read()[:200].decode(errors='replace')}") from None
+        except (OSError, ValueError) as e:
+            raise HarnessError(f"{what}: {type(e).__name__}") from None
+
+    repo_id = call(urllib.request.Request(f"https://api.github.com/repos/{repo}", headers=headers),
+                   f"the upload token cannot read {repo}").get("id")
+    urls: dict[Path, str] = {}
+    for f in files:
+        query = urllib.parse.urlencode({"name": f.name, "content_type": "image/png", "repository_id": repo_id})
+        doc = call(urllib.request.Request(f"https://uploads.github.com/user-attachments/assets?{query}", method="POST",
+                                          data=f.read_bytes(),
+                                          headers={**headers, "Content-Type": "application/octet-stream"}),
+                   f"uploading {f.name} failed")
+        if not str(doc.get("url", "")).startswith("https://"):
+            raise HarnessError(f"uploading {f.name} failed: no URL in the answer")
+        urls[f] = doc["url"]
+    return urls
+
+
+def _warn(title: str, message: str) -> None:
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::warning title={title}::{message}", flush=True)     # an annotation only at the start of a line
+    else:
+        log(f"{title}: {message}")
+
+
+def _without_images(md: str) -> str:
+    """The comment without its ./screenshots/ images; each cell keeps its caption."""
+    return re.sub(r"!\[[^\]]*\]\(\./screenshots/[^)]+\)(<br>)?", "", md)
+
+
+def write_comment(run: Run, posted: Path, *, run_url: str = "", body: str | None = None) -> bool:
+    """Writes the comment twice: `posted`, what a PR gets (the screenshots uploaded, or captions alone), and the run's own
+    comment.md, attached to every CI run (the screenshots uploaded, or at their paths in the run's artifact). `body`
+    replaces the generated text. True when the screenshots are in it."""
+    if body is None:
+        md, files = render_comment(run, run_url=run_url)
+    else:
+        md, files = body.rstrip() + "\n", []
+        for rel in re.findall(r"!\[[^\]]*\]\(\./(screenshots/[^)\s]+)\)", body):
+            f = run.shots / Path(rel).name
+            if not f.is_file():
+                raise HarnessError(f"the comment shows {rel}, which the run does not have")
+            files += [f] if f not in files else []
+    urls: dict[Path, str] = {}
+    token, repo = os.environ.get("CH_UPLOAD_TOKEN"), os.environ.get("CH_UPLOAD_REPO")
+    if files and token and repo:
+        try:
+            urls = upload_assets(files, token, repo)
+        except HarnessError as e:
+            _warn("Screenshots not uploaded", str(e))
+    elif files:
+        _warn("Screenshots not in the comment", "add the repository secret HARNESS_USER_PAT")
+    shown = md
+    for f, url in urls.items():
+        shown = shown.replace(f"(./screenshots/{f.name})", f"({url})")
+    complete = all(f in urls for f in files)
+    where = f"the [full report]({run_url})" if run_url else "the run's report"
+    (run.path / "comment.md").write_text(shown if complete else
+                                         f"{shown}\n_The `./screenshots/` paths are in the run's artifact._\n")
+    posted.write_text(shown if complete else
+                      f"{_without_images(md)}\n_The screenshots could not be attached; they are in {where}._\n")
+    return complete and bool(files)
 
 
 def result_doc(verdict: str, summary: str, tested: list[dict]) -> dict:
@@ -289,20 +432,16 @@ def result_doc(verdict: str, summary: str, tested: list[dict]) -> dict:
 
 
 def write_result(run: Run, out_dir: Path, *, verdict: str | None = None, summary: str | None = None,
-                 run_url: str = "") -> Path:
-    """The osaid-review-result folder: result.json, report.html, comment.md. The verdict defaults from the run's
-    status (passed: works, failed: broken, else inconclusive)."""
+                 run_url: str = "", body: str | None = None) -> Path:
+    """The osaid-review-result folder: result.json, report.html, comment.md. The verdict defaults to verdict_of()."""
     meta = run.meta
-    verdict = verdict or STATUS_TO_VERDICT.get(meta.get("status", ""), "inconclusive")
+    verdict = verdict or verdict_of(run)
     summary = summary if summary is not None else (meta.get("summary") or "")
     doc = result_doc(verdict, summary, meta.get("tested", []))
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = run.path / "report.html"
-    if not report.exists():
-        render_html(run)
-    shutil.copyfile(report, out_dir / "report.html")
-    (out_dir / "comment.md").write_text(render_comment(run, verdict, summary, run_url=run_url))
+    shutil.copyfile(render_html(run), out_dir / "report.html")
+    write_comment(run, out_dir / "comment.md", run_url=run_url, body=body)
     write_json(out_dir / "result.json", doc)
     log(f"wrote {out_dir}/result.json ({verdict})")
     return out_dir / "result.json"

@@ -38,7 +38,9 @@ CH_VIA_DAEMON=1 CH_RUN="$RUN_DIR" CH_AGENT_DEADLINE=$deadline CH_AGENT_STOP=$sto
     --allowedTools "Bash(./bin/ch:*)" "Bash(sleep:*)" Read Glob Grep \
   | python3 ci/agent-stream.py "$RUN_DIR/agent-summary.md" || rc=$?
 end=$(date +%s)
-if [ "$rc" -ne 0 ] && [ "$end" -ge "$stop" ]; then
+if [ "$rc" -eq 2 ]; then
+  echo "::error title=Claude usage limit::the Claude account's usage limit was hit, so the agent tested nothing"
+elif [ "$rc" -ne 0 ] && [ "$end" -ge "$stop" ]; then
   echo "::warning title=Agent ran out of time::still working ${grace} min after its ${minutes} min, so it was stopped without a final answer"
 elif [ "$rc" -ne 0 ]; then
   echo "::warning title=Agent failed::the Claude session ended with an error; see this step's log"

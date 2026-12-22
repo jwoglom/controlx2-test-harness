@@ -12,7 +12,8 @@ Two tests run one after the other; neither replaces the other:
 
 1. **Scripted** (`ch e2e`): fixed stages, each PASS or FAIL. A dose stage passes only when the pump's own record and
    the app's screen agree.
-2. **Agentic** (`ci/agent-run.sh`): Claude reads the change under test, then tries it in the running app, in a sandbox.
+2. **Agentic** (`ci/agent-run.sh`): Claude reads the change under test, then tries it in the running app, in a
+   sandbox.
 
 ## Start a run
 
@@ -36,20 +37,26 @@ gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness \
 | `post_comment` | on unless turned off: post the result on the PR, and hide this harness's earlier comments there |
 | `agent_check` | instead of the agent, try its sandbox and tools with a stand-in for Claude; needs no credential |
 
-The run's page shows the result; its artifacts hold `report.html`, every screenshot, the app's log, the pump's request
-log, and `osaid-review-result`, which review.osaidprojects.org can read once it is
-[set up there](docs/osaid-review.md). The app is built once per commit and cached.
+The run's page shows the result, with two files that open without unpacking: `report.html` (the verdict, every
+screenshot, the stages) and `comment.md` (the PR comment). A separate Claude review reads the finished run and picks the
+screenshots that show the change; the report and the comment lead with its verdict, its text and those screenshots. The
+other artifacts hold the whole run (screenshots, the app's log, the pump's request log) and `osaid-review-result`, which
+review.osaidprojects.org can read once it is [set up there](docs/osaid-review.md). The app is built once per commit and
+cached.
 
-To read a result before it is posted, run with `post_comment=false`, then post it with the "PR comment from a run"
-workflow (`pr-comment.yml`, inputs `run_id` and `pr`).
+To read a comment before it is posted, run with `post_comment=false`, then post it with the "PR comment from a run"
+workflow (`pr-comment.yml`, inputs `run_id` and `pr`). With `post=false` that workflow only writes the two files again.
 
 ### Settings
 
-Repository secrets, both optional:
+Repository secrets, all optional:
 
 - `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`: without one, only the scripted test runs, and the result says so.
 - `HARNESS_APP_ID` and `HARNESS_APP_KEY`: a GitHub App that may write pull request comments on the repositories under
-  test. Without it the comment's text is still in the artifact.
+  test. Without it the comment's text is still in `comment.md`.
+- `HARNESS_USER_PAT`: a user's fine-grained token that reaches only this repository. GitHub takes a comment's images from
+  user tokens only, so it uploads the screenshots, and the App posts the comment. Without it the comment has captions
+  and a link to the run.
 
 ## The scripted stages
 

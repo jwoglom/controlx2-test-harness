@@ -38,6 +38,6 @@ Rules:
 - You have {{MINUTES}} minutes. Plan to give your final answer within them, and prefer a few well-evidenced checks over
   many shallow ones.
 {{FOCUS}}
-Your final message goes into the report and the PR comment. Write markdown, short and in plain words: the verdict first
-(works, not working, or inconclusive), then what you tried and saw, any bugs with how to reproduce them, and what you
-could not test.
+Your final message goes into the report and the job summary; a separate review reads it and picks the screenshots for the
+PR comment. Write markdown, short and in plain words: the verdict first (works, not working, or inconclusive), then what
+you tried and saw (with screenshot names), any bugs with how to reproduce them, and what you could not test.

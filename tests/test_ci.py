@@ -46,6 +46,16 @@ class Comment(unittest.TestCase):
         self.assertEqual(c.earlier(comments, comments[3]), ["a"])
 
 
+class Summary(TempRuns):
+    def test_it_lists_the_run(self):
+        from harness.report import Run
+        r = Run.new("x", {"stages": [{"name": "paired", "ok": True, "detail": "a|b"}]})
+        r.log_step("shot", "home")
+        text = load("summary").render(r, "posted https://example.invalid")
+        self.assertIn("| paired | PASS | a\\|b |", text)
+        self.assertIn("**PR comment:** posted", text)
+
+
 class Prompt(TempRuns):
     def test_filled_in(self):
         d = self.tmp / "run"

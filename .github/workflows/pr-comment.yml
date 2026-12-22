@@ -1,20 +1,35 @@
-# Posts the comment of a finished run on the controlX2 PR it tested, as that run's own post_comment would have. It tests
-# nothing, so a result can be read first and posted after:
+# The comment of a finished run: read it first, then post it on the controlX2 PR that run tested. It tests nothing: it
+# downloads the run and writes its report.html and comment.md again.
 #   gh workflow run pr-comment.yml -R jwoglom/controlx2-test-harness -f run_id=<run id> -f pr=<PR link>
+#   gh workflow run pr-comment.yml ... -f post=false -f review=true     # only write them, with a review if it has none
+# The second kind keeps its own copy of the run, so its own run id can be posted later, word for word. `body` posts that
+# text instead: ![caption](./screenshots/NNN.png) shows one of the run's screenshots.
 name: PR comment from a run
-run-name: "comment from run ${{ inputs.run_id }} on ${{ inputs.pr }}"
+run-name: "comment from run ${{ inputs.run_id }} on ${{ inputs.pr }}${{ !inputs.post && ' (not posted)' || '' }}"
 
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "The controlX2 e2e run whose comment to post"
+        description: "The run whose comment to write (a controlX2 e2e run, or an earlier one of these)"
         type: string
         required: true
       pr:
         description: "The controlX2 PR it tested (#N or a PR link)"
         type: string
         required: true
+      post:
+        description: "Post it on the PR (off: only write report.html and comment.md)"
+        type: boolean
+        default: true
+      review:
+        description: "Let Claude pick the screenshots if the run has no review yet"
+        type: boolean
+        default: false
+      body:
+        description: "Markdown to post (blank: generated from the run)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -23,10 +38,12 @@ permissions:
 jobs:
   comment:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
-      # Inputs reach scripts only as environment variables, checked by ci/inputs.py.
+      # Inputs reach scripts only as environment variables; ci/inputs.py checks the PR.
       IN_CONTROLX2: ${{ inputs.pr }}
+      IN_RUN_ID: ${{ inputs.run_id }}
+      RUN_DIR: ${{ github.workspace }}/runs/from-artifact
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,28 +55,52 @@ jobs:
       - name: Validate inputs
         id: inputs
         run: |
-          .venv/bin/python ci/inputs.py >> "$GITHUB_OUTPUT"
+          [[ $IN_RUN_ID =~ ^[0-9]+$ ]] || { echo "::error::run_id must be a workflow run's id"; exit 1; }
+          .venv/bin/python ci/inputs.py | tee -a "$GITHUB_OUTPUT" | grep -q '^prs=.' || { echo "::error::pr must name a PR, not a branch"; exit 1; }
 
-      - name: Are the App's secrets there?
-        env:
-          HAVE_ID: ${{ secrets.HARNESS_APP_ID != '' && 'set' || 'missing' }}
-          HAVE_KEY: ${{ secrets.HARNESS_APP_KEY != '' && 'set' || 'missing' }}
-          PRS: ${{ steps.inputs.outputs.prs }}
-        run: |
-          [ -n "$PRS" ] || { echo "::error::pr must name a PR, not a branch"; exit 1; }
-          echo "HARNESS_APP_ID: $HAVE_ID, HARNESS_APP_KEY: $HAVE_KEY"
-          [ "$HAVE_ID$HAVE_KEY" = setset ] || { echo "::error title=PR comment not posted::HARNESS_APP_ID is $HAVE_ID, HARNESS_APP_KEY is $HAVE_KEY"; exit 1; }
-
-      - name: The run's result
+      - name: The run
         uses: actions/download-artifact@v4
         with:
-          name: osaid-review-result
+          name: controlx2-e2e-${{ inputs.run_id }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/osaid-review-result
+          path: ${{ env.RUN_DIR }}
+
+      - name: Is there a review?
+        id: has
+        run: |
+          if [ -s "$RUN_DIR/highlights.json" ]; then echo "review=yes" >> "$GITHUB_OUTPUT"; else echo "review=no" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Review (a separate Claude pass picks the relevant screenshots)
+        id: review
+        if: inputs.review && steps.has.outputs.review == 'no'
+        timeout-minutes: 12
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          sudo apt-get install -y -qq bubblewrap socat >/dev/null
+          # Ubuntu 24.04 keeps unprivileged user namespaces from bubblewrap unless this is off.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code >/dev/null
+          ci/review-run.sh
+
+      # Links this page when what it wrote is not on the run's own.
+      - name: Report and comment
+        env:
+          IN_BODY: ${{ inputs.body }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ (steps.review.outcome == 'success' || inputs.body != '') && github.run_id || inputs.run_id }}
+          CH_UPLOAD_TOKEN: ${{ secrets.HARNESS_USER_PAT }}
+          CH_UPLOAD_REPO: ${{ github.repository }}
+        run: |
+          args=(--run "$RUN_DIR" --out "$RUNNER_TEMP/osaid-review-result" --run-url "$RUN_URL")
+          if [ -n "$IN_BODY" ]; then printf '%s\n' "$IN_BODY" > "$RUNNER_TEMP/body.md"; args+=(--body "$RUNNER_TEMP/body.md"); fi
+          ./bin/ch report result "${args[@]}"
+          echo "::group::comment.md"; cat "$RUN_DIR/comment.md"; echo "::endgroup::"
 
       - name: GitHub App token
         id: token
+        if: inputs.post
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.HARNESS_APP_ID }}
@@ -67,7 +108,46 @@ jobs:
           owner: jwoglom
 
       - name: PR comment
+        id: comment
+        if: inputs.post
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           PRS: ${{ steps.inputs.outputs.prs }}
-        run: python3 ci/comment.py "$RUNNER_TEMP/osaid-review-result/comment.md" $PRS
+        run: |
+          set -o pipefail
+          python3 ci/comment.py "$RUNNER_TEMP/osaid-review-result/comment.md" $PRS | tee "$RUNNER_TEMP/posted"
+          echo "note=$(grep '^posted' "$RUNNER_TEMP/posted" | paste -sd' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        env:
+          NOTE: ${{ steps.comment.outputs.note || 'not posted; its text is comment.md' }}
+        run: .venv/bin/python ci/summary.py "$RUN_DIR" --comment-note "$NOTE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the run
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: controlx2-e2e-${{ github.run_id }}
+          path: ${{ env.RUN_DIR }}
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Unzipped, so that they open from the run's page.
+      - name: Upload report.html
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ env.RUN_DIR }}/report.html
+          archive: false
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload comment.md
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ env.RUN_DIR }}/comment.md
+          archive: false
+          retention-days: 14
+          if-no-files-found: ignore
