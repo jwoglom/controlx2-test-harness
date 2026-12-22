@@ -7,7 +7,7 @@ debug API.
     ch app install APK | seed | launch                 on the emulator
     ch app api PATH                                    GET the app's own debug API, e.g. /api/pump/current
 
-A PR is tested at its head, as its author pushed it. With --pumpx2 the pumpX2 library is built from that ref into
+A PR is tested at its head, as its author pushed it; `#N + #M` tests two merged together, a merge nobody else sees. With --pumpx2 the pumpX2 library is built from that ref into
 ~/.m2 and controlX2 is built against it (its own `use_local_pumpx2` switch); otherwise controlX2 uses the pumpX2
 release its build.gradle pins.
 
@@ -57,12 +57,42 @@ def parse_ref(spec: str, repo: str) -> tuple[str, str]:
     return spec, spec
 
 
+def split_refs(spec: str) -> list[str]:
+    """`A + B`: refs to test merged together; a single ref is a list of one."""
+    parts = [p.strip() for p in (spec or "").split("+")]
+    if len(parts) > 1 and not all(parts):
+        raise HarnessError(f"{spec!r}: an empty ref beside a +")
+    return parts
+
+
+def _checkout_merged(repo: str, specs: list[str], dest: Path) -> dict:
+    """The refs merged in order, in this checkout only. A conflict fails the run."""
+    refs = [parse_ref(s, repo) for s in specs]
+    git = ["git", "-C", str(dest)]
+    run([*git, "fetch", "-q", "--no-tags", "origin", *(f"+{r}:refs/combine/{i}" for i, (r, _) in enumerate(refs))],
+        timeout=900)                                           # full history: a merge needs the common ancestor
+    shas = [run([*git, "rev-parse", f"refs/combine/{i}"], quiet=True).stdout.strip() for i in range(len(refs))]
+    run([*git, "checkout", "-q", "--force", "--detach", shas[0]], timeout=300)
+    for sha in shas[1:]:
+        run([*git, "-c", "user.name=James Woglom", "-c", "user.email=192620+jwoglom@users.noreply.github.com",
+             "merge", "-q", "--no-ff", "--no-edit", sha], timeout=300)
+    head = run([*git, "rev-parse", "HEAD"], quiet=True).stdout.strip()
+    for (_, shown), sha in zip(refs, shas):
+        log(f"app: {repo} {shown} is {sha[:12]}")
+    log(f"app: merged as {head[:12]}")
+    return {"repo": repo, "sha": head, "ref": "-and-".join(shown for _, shown in refs)}
+
+
 def _checkout(repo: str, spec: str, dest: Path) -> dict:
-    ref, shown = parse_ref(spec, repo)
+    specs = split_refs(spec)
+    if len(specs) == 1:
+        ref, shown = parse_ref(spec, repo)
     if not (dest / ".git").exists():
         dest.mkdir(parents=True, exist_ok=True)
         run(["git", "init", "-q", str(dest)])
         run(["git", "-C", str(dest), "remote", "add", "origin", f"https://github.com/{repo}.git"])
+    if len(specs) > 1:
+        return _checkout_merged(repo, specs, dest)
     run(["git", "-C", str(dest), "fetch", "-q", "--depth", "1", "origin", ref], timeout=900)
     run(["git", "-C", str(dest), "checkout", "-q", "--force", "--detach", "FETCH_HEAD"], timeout=300)
     sha = run(["git", "-C", str(dest), "rev-parse", "HEAD"], quiet=True).stdout.strip()

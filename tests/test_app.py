@@ -1,5 +1,8 @@
+import subprocess
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from unittest import mock
 
 from harness import app, cli
@@ -23,6 +26,44 @@ class Refs(unittest.TestCase):
         for bad in ("", "-x", "a b", "a..b", "$(id)", "jwoglom/pumpX2#3", "https://example.com/x/y/pull/1", "main;id"):
             with self.assertRaises(HarnessError, msg=bad):
                 app.parse_ref(bad, REPO)
+
+
+class Merged(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.src), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, text):
+        (self.src / name).write_text(text)
+        self.git("add", ".")
+        self.git("commit", "-qm", name)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src, self.dest = Path(tmp.name) / "src", Path(tmp.name) / "dest"
+        self.src.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.commit("base", "0")
+        for branch, name, text in (("one", "a", "1"), ("two", "b", "2"), ("clash", "a", "3")):
+            self.git("checkout", "-q", "-b", branch, "main")
+            self.commit(name, text)
+        subprocess.run(["git", "clone", "-q", str(self.src), str(self.dest)], check=True)
+
+    def test_both_changes_are_in(self):
+        got = app._checkout(REPO, "one + two", self.dest)
+        self.assertEqual([(self.dest / n).read_text() for n in ("base", "a", "b")], ["0", "1", "2"])
+        self.assertRegex(got["sha"], r"^[0-9a-f]{40}$")
+        self.assertEqual(got["ref"], "one-and-two")
+
+    def test_a_conflict_fails(self):
+        with self.assertRaises(HarnessError):
+            app._checkout(REPO, "one + clash", self.dest)
+
+    def test_refused(self):
+        for bad in ("one +", "+", "one + $(id)"):
+            with self.assertRaises(HarnessError, msg=bad):
+                app._checkout(REPO, bad, self.dest)
 
 
 class Reinstall(unittest.TestCase):

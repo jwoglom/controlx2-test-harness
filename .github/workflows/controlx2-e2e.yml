@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       controlx2:
-        description: "controlX2: branch, tag, commit, #N or a PR link"
+        description: "controlX2: branch, tag, commit, #N or a PR link; A + B tests two merged together"
         type: string
         default: main
       pumpx2:

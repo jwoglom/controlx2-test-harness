@@ -29,7 +29,7 @@ gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness \
 
 | Input | |
 |---|---|
-| `controlx2` | a branch, tag, commit, `#N` or PR link; a PR is tested at its head |
+| `controlx2` | a branch, tag, commit, `#N` or PR link; a PR is tested at its head; `#N + #M` tests two merged together |
 | `pumpx2` | also build pumpX2 from this ref; blank: the release controlX2 pins |
 | `agent`, `agent_minutes`, `agent_instructions`, `claude_model` | the agentic test |
 | `stages` | only these scripted stages and the ones they need, e.g. `bolus cancelled, reconnects` |

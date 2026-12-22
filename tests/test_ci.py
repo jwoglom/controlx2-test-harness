@@ -34,6 +34,7 @@ class Inputs(unittest.TestCase):
         prs = load("inputs").prs
         self.assertEqual(prs("main", ""), [])
         self.assertEqual(prs("#7", "https://github.com/jwoglom/pumpX2/pull/9"), ["jwoglom/controlX2#7", "jwoglom/pumpX2#9"])
+        self.assertEqual(prs("#7 + #8", ""), ["jwoglom/controlX2#7", "jwoglom/controlX2#8"])
 
 
 class Comment(unittest.TestCase):

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from harness.app import parse_ref  # noqa: E402
+from harness.app import parse_ref, split_refs  # noqa: E402
 from harness.config import CONFIG  # noqa: E402
 from harness.e2e import with_needs  # noqa: E402
 from harness.util import HarnessError  # noqa: E402
@@ -22,9 +22,10 @@ def prs(controlx2: str, pumpx2: str) -> list[str]:
     for spec, repo in ((controlx2 or "main", CONFIG.get("CH_CONTROLX2_REPO")), (pumpx2, CONFIG.get("CH_PUMPX2_REPO"))):
         if not spec:
             continue
-        ref, shown = parse_ref(spec, repo)
-        if ref.startswith("refs/pull/"):
-            out.append(shown)
+        for one in split_refs(spec):
+            ref, shown = parse_ref(one, repo)
+            if ref.startswith("refs/pull/"):
+                out.append(shown)
     return out
 
 
