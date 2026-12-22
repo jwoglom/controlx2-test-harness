@@ -1,6 +1,6 @@
 """`ch pump`: fetch faketandem, start and stop the fake pump, press its buttons and stage what it holds.
 
-    ch pump fetch [--source]          the pinned faketandem release (checksum-checked), or `go build` of that tag
+    ch pump fetch [--source]          faketandem: built at the pinned commit, or its release (checksum-checked)
     ch pump start [--scenario S] ...  faketandem, then the bridge on netsim; prints the status
     ch pump stop | status | logs
     ch pump charger                   on the charger's pad: PairStep1, step 0x11
@@ -17,8 +17,8 @@
     ch pump probe | watch             a Bumble central on the same air: bond and round-trip / print the adverts' steps
     ch pump selftest                  faketandem, the fake pump and the probe on an in-process link (no netsim)
 
-faketandem (github.com/jwoglom/faketandem) is GPL-3.0: the harness downloads its release binary (or builds its tag
-from source into build/) and runs it as a separate process on 127.0.0.1; no faketandem code is in this repository.
+faketandem (github.com/jwoglom/faketandem) is GPL-3.0: the harness builds a pinned commit into build/ (or downloads
+a release binary) and runs it as a separate process on 127.0.0.1; no faketandem code is in this repository.
 Everything lives in build/fakepump/: the binary, both logs, the bonds, state.json (pids) and bridge.json (the
 bridge's own view: advertising, the connection, the last events). Adapted from jwoglom/rockit-test-harness.
 """
@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -97,13 +98,19 @@ def faketandem_bin(*, fetch: bool = True) -> Path:
         if not os.access(p, os.X_OK):
             raise HarnessError(f"CH_FAKETANDEM_BIN={p} is not an executable file")
         return p
-    version = CONFIG.get("CH_FAKETANDEM_VERSION")
-    p = work_dir() / "bin" / f"faketandem-{version}-{platform_tag()}"
+    ref, version = CONFIG.get("CH_FAKETANDEM_REF"), CONFIG.get("CH_FAKETANDEM_VERSION")
+    p = work_dir() / "bin" / f"faketandem-{ref or version}-{platform_tag()}"
     if p.exists():
         return p
     if not fetch:
-        raise HarnessError(f"faketandem {version} is not here yet: ch pump fetch")
-    return download(version)
+        raise HarnessError(f"faketandem {ref or version} is not here yet: ch pump fetch")
+    return build_from_source(ref) if ref else download(version)
+
+
+def version_name() -> str:
+    """What `ch pump start` runs, for reports."""
+    ref = CONFIG.get("CH_FAKETANDEM_REF")
+    return CONFIG.get("CH_FAKETANDEM_BIN") or (f"at {ref[:12]}" if ref else CONFIG.get("CH_FAKETANDEM_VERSION"))
 
 
 def _get(url: str, timeout: int = 120) -> bytes:
@@ -140,24 +147,25 @@ def download(version: str) -> Path:
     return out
 
 
-def build_from_source(version: str) -> Path:
-    """`go build` of faketandem's tag in a scratch clone under build/ (deleted after): for a platform without a
-    release, or to check a release against its source."""
+def build_from_source(ref: str) -> Path:
+    """`go build` of faketandem at a tag, branch or commit, in a scratch checkout under build/ (deleted after)."""
     if not which("go") or not which("git"):
         raise HarnessError("building faketandem needs go and git on PATH")
-    src = work_dir() / f"src-{version}"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", ref):
+        raise HarnessError(f"not a faketandem ref: {ref!r}")
+    name = f"faketandem-{ref}-{platform_tag()}".replace("/", "_")
+    src, out = work_dir() / "src", work_dir() / "bin" / name
     shutil.rmtree(src, ignore_errors=True)
-    out = work_dir() / "bin" / f"faketandem-{version}-{platform_tag()}"
     try:
-        run(["git", "clone", "--quiet", "--depth", "1", "--branch", version, f"https://github.com/{REPO}.git",
-             str(src)], timeout=600)
+        run(["git", "init", "-q", str(src)])
+        run(["git", "-C", str(src), "fetch", "-q", "--depth", "1", f"https://github.com/{REPO}.git", ref], timeout=600)
+        run(["git", "-C", str(src), "checkout", "-q", "FETCH_HEAD"])
         out.parent.mkdir(parents=True, exist_ok=True)
         run(["go", "build", "-mod=vendor", "-o", str(out), "."], cwd=src, timeout=1200,
             env={"CGO_ENABLED": "0", "GOFLAGS": "-trimpath"})
     finally:
         shutil.rmtree(src, ignore_errors=True)
-    (out.parent / (out.name + ".source")).write_text(f"built from {REPO}@{version}\n")
-    log(f"pump: built faketandem {version} at {out}")
+    log(f"pump: built faketandem {ref} at {out}")
     return out
 
 
@@ -282,7 +290,7 @@ def start(a) -> dict:
     ft_log, br_log = w / "faketandem.log", w / "bridge.log"
     ft = start_faketandem(api_port, link_port, a.scenario or "", ft_log)
     st = {"started": time.time(), "faketandem": {"pid": ft.pid, "bin": str(faketandem_bin(fetch=False)),
-                                                 "version": CONFIG.get("CH_FAKETANDEM_VERSION"),
+                                                 "version": version_name(),
                                                  "api": f"http://127.0.0.1:{api_port}",
                                                  "link": f"127.0.0.1:{link_port}", "log": str(ft_log),
                                                  "scenario": a.scenario or ""}}
@@ -424,7 +432,7 @@ def command(a) -> int:
     from . import __main__ as entry
     act = a.action
     if act == "fetch":
-        print(build_from_source(CONFIG.get("CH_FAKETANDEM_VERSION")) if a.source else faketandem_bin())
+        print(build_from_source(CONFIG.get("CH_FAKETANDEM_REF") or CONFIG.get("CH_FAKETANDEM_VERSION")) if a.source else faketandem_bin())
     elif act == "start":
         print(json.dumps(start(a), indent=1))
     elif act == "stop":

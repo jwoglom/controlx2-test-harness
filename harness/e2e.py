@@ -220,9 +220,25 @@ class Flow:
         raise StageFailed(f"nothing to tap matching {pattern!r} in {timeout:.0f} s; on screen: {self.on_screen(nodes)}")
 
     def field(self, label: str, text: str) -> None:
+        """Type into the field labelled `label`, a key at a time as a person does: controlX2 rewrites the text on
+        every change, and a burst of keys arrives out of order."""
         self.tap(label)
-        self.emu.type_text(text)
-        time.sleep(0.5)
+        for ch in text:
+            self.emu.type_text(ch)
+            time.sleep(0.4)
+        nodes = self.nodes()
+        if not any("EditText" in n.role and text in (n.label, n.value) for n in nodes):
+            raise StageFailed(f"typed {text} into {label!r}, but the screen has: {self.on_screen(nodes)}")
+
+    def units_shown(self, timeout: float = 60) -> str:
+        """The dashboard's insulin figure once it is the pump's own, which counts whole units down as basal runs."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            whole = int(self.pump.state()["insulin"]["reservoir_units"])
+            if has(self.nodes(), rf"^{whole}\s?[Uu]$"):
+                return f"{whole}U"
+            time.sleep(1)
+        raise StageFailed(f"the pump holds {whole} U; on screen: {self.on_screen(self.nodes())}")
 
     def tab(self, name: str) -> None:
         """A tab of the bottom bar: its label is the lowest of that text on the screen."""
@@ -273,7 +289,7 @@ class Flow:
         self.r.log_step("pump", "simulated Mobi on the air: " + ", ".join(f"{k}={v}" for k, v in STAGED.items()),
                         device="pump")
         self.r.update_meta(android={"describe": f"Android {self.emu.shell('getprop ro.build.version.release', quiet=True).strip()}"},
-                           pump={"describe": f"faketandem {CONFIG.get('CH_FAKETANDEM_VERSION')}, Tandem Mobi"})
+                           pump={"describe": f"Tandem Mobi, faketandem {self.control.version_name()}"})
 
     def app_starts(self) -> str:
         cx2.install(self.emu, self.apk)
@@ -341,12 +357,12 @@ class Flow:
         return ""
 
     def pump_status(self) -> str:
-        battery, units = STAGED["battery_percent"], STAGED["reservoir_units"]
+        battery = STAGED["battery_percent"]
         self.tab("Dashboard")
-        self.wait_for(rf"\b{battery}\s?%", 60)
-        self.wait_for(rf"\b{units}\s?[Uu]", 60)
+        self.wait_for(rf"^{battery}\s?%$", 60)
+        units = self.units_shown()
         self.shot("dashboard", "the pump's status")
-        return f"battery {battery}%, insulin {units}U"
+        return f"battery {battery}%, insulin {units}"
 
     def cgm_reading(self) -> str:
         self.wait_for(rf"^\s*{STAGED['cgm_egv']}\b", 60)
@@ -355,7 +371,8 @@ class Flow:
     def _bolus(self, units: float) -> int:
         """Ask for a bolus on the screen, up to the app's own confirmation. Returns the request log's mark."""
         before = self.mark()
-        self.tap(r"Bolus", 20, last=True)
+        self.tab("Dashboard")
+        self.tap(r"Bolus icon", 20, last=True)            # the round button: its picture is all it is labelled by
         self.field(r"Units", f"{units:g}")
         self.tap(rf"Deliver {units:.2f}u bolus", 30)
         self.wait_for(rf"Deliver {units:.2f}u bolus\?", 20)
@@ -430,8 +447,8 @@ class Flow:
         self.tab("Actions")
         before = self.mark()
         self.tap(r"Start Temp Rate", 60, scroll=True)
-        self.field(r"(?i)percent.*", str(TEMP_PERCENT))
-        self.field(r"(?i)min.*", str(TEMP_MINUTES))
+        self.field(r"percent", str(TEMP_PERCENT))
+        self.field(r"mins", str(TEMP_MINUTES))
         self.shot("temp-rate-form", "the temp rate filled in")
         self.tap(r"Set temp rate", 20)
         self.wait_for(rf"Set {TEMP_PERCENT}% temp rate for 0h{TEMP_MINUTES}m\?", 15)
@@ -491,12 +508,12 @@ class Flow:
         self.r.log_step("pump", f"the pump's radio back, now with {units} U", device="pump")
         self.pump_until("the app authenticated again", lambda s: s["auth"]["authenticated"], 180)
         took = time.time() - t0
-        self.wait_for(rf"\b{units}\s?[Uu]", 90)
+        shown = self.units_shown(90)
         self.shot("reconnected", "the new value after the reconnect")
-        return f"back in {took:.0f} s, showing {units}U"
+        return f"back in {took:.0f} s, showing the pump's {shown}"
 
     def history_synced(self) -> str:
-        want = int(self.pump.state()["history"]["last_seq"])
+        want = int(self.pump.state()["history"]["last_sequence"])
         deadline = time.time() + 120
         got: dict | list | str = {}
         while time.time() < deadline:
@@ -546,8 +563,19 @@ class Flow:
         logs.mkdir(exist_ok=True)
         try:
             (logs / f"{slug}-ui.xml").write_text(self.emu.ui_xml())
+            for n in self.emu.ui_tree():                       # in the job's log too: that is what one reads first
+                log(f"  screen: [{n.role}] {n.label!r} {n.value!r} at {n.x},{n.y} {n.w}x{n.h}"
+                    + ("" if n.enabled else " disabled"))
         except HarnessError:
             pass
+        try:
+            for e in self.pump.log(max(0, self.mark() - 25)).get("entries", []):
+                log("  pump: " + self.control.entry_line(e)[:220])
+        except RuntimeError:
+            pass
+        for line in self.emu.logcat_dump(grep=r" E .*(AndroidRuntime|controlx2|pumpx2)| W .*(Bolus|TempRate|Bluetooth)",
+                                         lines=15).splitlines():
+            log("  logcat: " + line[:220])
         try:
             (logs / f"{slug}-pump.json").write_text(json.dumps(self.pump.state(), indent=1))
         except RuntimeError:
