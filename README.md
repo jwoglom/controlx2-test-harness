@@ -77,6 +77,8 @@ screen does not fail the rest.
   confirmed on a real pump, its README says so.
 - **The watch.** The Wear OS app is not built or tested, nor is anything that needs a watch linked to the phone.
 - **The t:slim X2.** The simulated pump is a Mobi, so the t:slim's pairing and screens are not reached.
+- **Newer pumpX2.** controlX2 main does not compile on pumpX2 1.9.2 or later (`BolusType.FOOD1` and `FOOD2` are gone),
+  so `pumpx2` needs 1.9.0 or a branch near it until controlX2 is ported.
 - **Yet to be scripted:** alerts and alarms, Control-IQ modes, profiles, cartridge changes, CGM sessions, Nightscout
   and xDrip+ uploads. The agent can try most of these with the simulated pump.
 - **Long runs.** A run lasts minutes, so nothing about hours in the background, sleep or battery use.

@@ -181,7 +181,7 @@ jobs:
           fi
 
       - name: The change under test, for the agent
-        if: steps.agent_plan.outputs.do == 'ran' && steps.scripted.outcome == 'success' && needs.build.outputs.prs != ''
+        if: (steps.agent_plan.outputs.do == 'ran' || steps.agent_plan.outputs.do == 'check') && steps.scripted.outcome == 'success' && needs.build.outputs.prs != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
