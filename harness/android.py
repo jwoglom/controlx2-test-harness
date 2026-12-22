@@ -220,6 +220,13 @@ class AndroidEmulator(Driver):
                     "settings put secure show_ime_with_hard_keyboard 0",
                     "svc power stayon true", "input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard"):
             self.shell(cmd, check=False, quiet=True)
+        # A fresh image's Google apps set themselves up for minutes and starve the app under test on a CI machine.
+        # Play services and the launcher stay: controlX2 needs the one, the harness the other.
+        for app in ("com.google.android.apps.messaging", "com.google.android.googlequicksearchbox",
+                    "com.google.android.apps.photos", "com.google.android.youtube", "com.google.android.gm",
+                    "com.google.android.apps.maps", "com.google.android.as", "com.google.android.as.oss",
+                    "com.google.android.configupdater", "com.android.chrome", "com.android.vending"):
+            self.shell(f"pm disable-user --user 0 {app}", check=False, quiet=True)
         self._wait_home()
         log(f"android: {self.serial} booted ({self.shell('getprop ro.build.version.release', quiet=True).strip()}, "
             f"API {self.shell('getprop ro.build.version.sdk', quiet=True).strip()})")
@@ -293,7 +300,11 @@ class AndroidEmulator(Driver):
             self.shell(f"pm grant {shlex.quote(package)} {shlex.quote(perm)}", check=False, quiet=True)
 
     def terminate(self, bundle_id: str) -> None:
+        """Stop the app and wait for its process to go: Android cancels a start that finds the old one still dying."""
         self.shell(f"am force-stop {shlex.quote(bundle_id)}", check=False, quiet=True)
+        deadline = time.time() + 40
+        while time.time() < deadline and self.shell(f"pidof {shlex.quote(bundle_id)}", check=False, quiet=True).strip():
+            time.sleep(0.5)
 
     def installed(self, package: str) -> bool:
         return f"package:{package}" in self.shell(f"pm list packages {shlex.quote(package)}", check=False, quiet=True)

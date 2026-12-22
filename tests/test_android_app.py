@@ -18,5 +18,14 @@ class HideKeyboard(unittest.TestCase):
         self.assertEqual(self.pressed([False]), [])         # Back would leave the screen
 
 
+class Terminate(unittest.TestCase):
+    def test_waits_for_the_process_to_go(self):
+        emu, answers, asked = AndroidEmulator(5554), iter(["", "2862\n", "2862\n", ""]), []
+        with mock.patch.object(emu, "shell", side_effect=lambda cmd, **k: asked.append(cmd) or next(answers)), \
+                mock.patch("harness.android.time.sleep"):
+            emu.terminate("com.jwoglom.controlx2")
+        self.assertEqual([a.split()[0] for a in asked], ["am", "pidof", "pidof", "pidof"])
+
+
 if __name__ == "__main__":
     unittest.main()

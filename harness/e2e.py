@@ -228,6 +228,19 @@ class Flow:
             time.sleep(0.7)
         raise StageFailed(f"nothing to tap matching {pattern!r} in {timeout:.0f} s; on screen: {self.on_screen(nodes)}")
 
+    def answer(self, button: str, question: str) -> None:
+        """Press a dialog's button. A busy emulator can drop a tap, and the dialog then stays: press it once more, as a
+        person would, and say so in the log. The pump's record still has to show exactly one dose."""
+        self.tap(button, 40)
+        deadline = time.time() + 12
+        while time.time() < deadline:
+            if not has(self.nodes(), question):
+                return
+            time.sleep(1)
+        log(f"e2e: {button!r} did not take in 12 s; pressing it again")
+        self.r.log_step("tap", f"{button!r} did not take, pressed again", device="android")
+        self.tap(button, 10)
+
     def field(self, label: str, text: str) -> None:
         """Type into the field labelled `label`, a key at a time as a person does. controlX2 rewrites the text on every
         change, and on a slow emulator a key can land twice or out of order: the field is then cleared and typed again,
@@ -397,7 +410,7 @@ class Flow:
         self.tap(rf"Deliver {units:.2f}u bolus", 30)
         self.wait_for(rf"Deliver {units:.2f}u bolus\?", 20)
         self.shot(f"bolus-{units:g}-permission", "the bolus asked for")
-        self.tap(r"Deliver", 40)
+        self.answer(r"Deliver", rf"Deliver {units:.2f}u bolus\?")
         self.confirm_bolus(units)
         return before
 
