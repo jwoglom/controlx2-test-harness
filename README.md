@@ -21,7 +21,7 @@ On GitHub (Actions, "controlX2 e2e", Run workflow), or:
 ```bash
 gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness -f controlx2=main
 gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness \
-  -f controlx2=https://github.com/jwoglom/controlX2/pull/NUMBER -f post_comment=true
+  -f controlx2=https://github.com/jwoglom/controlX2/pull/NUMBER
 gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness \
   -f pumpx2=https://github.com/jwoglom/pumpX2/pull/NUMBER          # controlX2 main, built on that pumpX2
 ```
@@ -33,7 +33,8 @@ gh workflow run controlx2-e2e.yml -R jwoglom/controlx2-test-harness \
 | `agent`, `agent_minutes`, `agent_instructions`, `claude_model` | the agentic test |
 | `stages` | only these scripted stages and the ones they need, e.g. `bolus cancelled, reconnects` |
 | `scenario` | hours of pump history before the app connects, e.g. `recent-doses` |
-| `post_comment` | post the result on the PR, and hide this harness's earlier comments there |
+| `post_comment` | on unless turned off: post the result on the PR, and hide this harness's earlier comments there |
+| `agent_check` | instead of the agent, try its sandbox and tools with a stand-in for Claude; needs no credential |
 
 The run's page shows the result; its artifacts hold `report.html`, every screenshot, the app's log, the pump's request
 log, and `osaid-review-result`, which review.osaidprojects.org can read once it is

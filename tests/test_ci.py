@@ -57,5 +57,25 @@ class Prompt(TempRuns):
         self.assertIn("the bolus screen", text)
 
 
+class AgentCheck(unittest.TestCase):
+    """The stand-in for Claude: one command a turn, then its final answer, judged by what had to work."""
+
+    def test_steps_then_the_answer(self):
+        check = load("agent-check")
+        bash = [{"name": "Bash"}]
+        self.assertEqual(check.reply({"messages": []})["type"], "text")
+        messages: list = []
+        for cmd, must in check.STEPS:
+            block = check.reply({"tools": bash, "messages": messages})
+            self.assertEqual(block["input"]["command"], cmd)
+            messages.append({"role": "user", "content": [{"type": "tool_result", "is_error": not must, "content": "x"}]})
+        self.assertEqual(check.reply({"tools": bash, "messages": messages})["text"], check.FINAL)
+        with mock.patch("builtins.print"):
+            self.assertEqual(check.verdict(check.judge(messages)), 0)
+            self.assertEqual(check.verdict(check.judge(messages[:-1])), 1)          # a step that never ran
+            messages[-1]["content"][0]["is_error"] = True
+            self.assertEqual(check.verdict(check.judge(messages)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

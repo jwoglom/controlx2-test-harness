@@ -50,6 +50,10 @@ on:
       post_comment:
         description: "Post the result on the PR"
         type: boolean
+        default: true
+      agent_check:
+        description: "Instead of the agent, check its sandbox and tools with a stand-in for Claude (needs no credential)"
+        type: boolean
         default: false
 
 permissions:
@@ -164,8 +168,10 @@ jobs:
         env:
           HAVE: ${{ (secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '') && 'yes' || 'no' }}
           WANT: ${{ inputs.agent }}
+          CHECK: ${{ inputs.agent_check }}
         run: |
-          if [ "$WANT" != true ]; then echo "do=skipped" >> "$GITHUB_OUTPUT"
+          if [ "$CHECK" = true ]; then echo "do=check" >> "$GITHUB_OUTPUT"
+          elif [ "$WANT" != true ]; then echo "do=skipped" >> "$GITHUB_OUTPUT"
           elif [ "$HAVE" = no ]; then
             echo "do=missing" >> "$GITHUB_OUTPUT"
             echo "::warning title=The agentic test did not run::add the repository secret ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN"
@@ -183,7 +189,7 @@ jobs:
         run: python3 ci/pr-context.py "$RUN_DIR" $PRS
 
       - name: Agent sandbox prerequisites
-        if: steps.agent_plan.outputs.do == 'ran' && steps.scripted.outcome == 'success'
+        if: (steps.agent_plan.outputs.do == 'ran' || steps.agent_plan.outputs.do == 'check') && steps.scripted.outcome == 'success'
         run: |
           sudo apt-get install -y -qq bubblewrap socat >/dev/null
           # Ubuntu 24.04 keeps unprivileged user namespaces from bubblewrap unless this is off.
@@ -205,11 +211,29 @@ jobs:
           IN_CLAUDE_MODEL: ${{ inputs.claude_model }}
         run: ci/agent-run.sh
 
+      - name: The agent's sandbox and tools, with a stand-in for Claude
+        id: agent_check
+        if: steps.agent_plan.outputs.do == 'check' && steps.scripted.outcome == 'success'
+        timeout-minutes: 8
+        env:
+          RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
+          ANTHROPIC_API_KEY: stand-in
+          IN_AGENT_MINUTES: 4
+          AGENT_GRACE_MINUTES: 1
+        run: |
+          rm -f "$RUNNER_TEMP"/agent-check.*
+          python3 ci/agent-check.py serve "$RUNNER_TEMP/agent-check.port" "$RUNNER_TEMP/agent-check.json" &
+          trap "kill $!" EXIT
+          for _ in $(seq 20); do [ -s "$RUNNER_TEMP/agent-check.port" ] && break; sleep 0.5; done
+          export ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$RUNNER_TEMP/agent-check.port")"
+          ci/agent-run.sh </dev/null || true
+          python3 ci/agent-check.py "$RUNNER_TEMP/agent-check.json"
+
       - name: Report
         if: ${{ !cancelled() }}
         env:
           RUN_DIR: ${{ steps.scripted.outputs.run_dir }}
-          AGENT: ${{ steps.agent_plan.outputs.do }}
+          AGENT: ${{ steps.agent_plan.outputs.do == 'check' && 'skipped' || steps.agent_plan.outputs.do }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           py=.venv/bin/python; [ -x "$py" ] || py=python3     # the job may have stopped before install.sh
