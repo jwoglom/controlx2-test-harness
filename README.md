@@ -40,6 +40,9 @@ The run's page shows the result; its artifacts hold `report.html`, every screens
 log, and `osaid-review-result`, which review.osaidprojects.org can read once it is
 [set up there](docs/osaid-review.md). The app is built once per commit and cached.
 
+To read a result before it is posted, run with `post_comment=false`, then post it with the "PR comment from a run"
+workflow (`pr-comment.yml`, inputs `run_id` and `pr`).
+
 ### Settings
 
 Repository secrets, both optional:

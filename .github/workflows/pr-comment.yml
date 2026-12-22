@@ -1,0 +1,73 @@
+# Posts the comment of a finished run on the controlX2 PR it tested, as that run's own post_comment would have. It tests
+# nothing, so a result can be read first and posted after:
+#   gh workflow run pr-comment.yml -R jwoglom/controlx2-test-harness -f run_id=<run id> -f pr=<PR link>
+name: PR comment from a run
+run-name: "comment from run ${{ inputs.run_id }} on ${{ inputs.pr }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The controlX2 e2e run whose comment to post"
+        type: string
+        required: true
+      pr:
+        description: "The controlX2 PR it tested (#N or a PR link)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  comment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Inputs reach scripts only as environment variables, checked by ci/inputs.py.
+      IN_CONTROLX2: ${{ inputs.pr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v6
+      - run: ./install.sh
+
+      - name: Validate inputs
+        id: inputs
+        run: |
+          .venv/bin/python ci/inputs.py >> "$GITHUB_OUTPUT"
+
+      - name: Are the App's secrets there?
+        env:
+          HAVE_ID: ${{ secrets.HARNESS_APP_ID != '' && 'set' || 'missing' }}
+          HAVE_KEY: ${{ secrets.HARNESS_APP_KEY != '' && 'set' || 'missing' }}
+          PRS: ${{ steps.inputs.outputs.prs }}
+        run: |
+          [ -n "$PRS" ] || { echo "::error::pr must name a PR, not a branch"; exit 1; }
+          echo "HARNESS_APP_ID: $HAVE_ID, HARNESS_APP_KEY: $HAVE_KEY"
+          [ "$HAVE_ID$HAVE_KEY" = setset ] || { echo "::error title=PR comment not posted::HARNESS_APP_ID is $HAVE_ID, HARNESS_APP_KEY is $HAVE_KEY"; exit 1; }
+
+      - name: The run's result
+        uses: actions/download-artifact@v4
+        with:
+          name: osaid-review-result
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/osaid-review-result
+
+      - name: GitHub App token
+        id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.HARNESS_APP_ID }}
+          private-key: ${{ secrets.HARNESS_APP_KEY }}
+          owner: jwoglom
+
+      - name: PR comment
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PRS: ${{ steps.inputs.outputs.prs }}
+        run: python3 ci/comment.py "$RUNNER_TEMP/osaid-review-result/comment.md" $PRS
