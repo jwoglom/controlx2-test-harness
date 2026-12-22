@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from harness import e2e
 from harness.driver import UINode
@@ -40,6 +41,11 @@ class Stages(unittest.TestCase):
             self.assertTrue(callable(getattr(e2e.Flow, s.name.lower().replace(" ", "_"))), s.name)
             self.assertTrue(not s.needs or s.needs in seen, s.name)
             seen.add(s.name)
+
+    def test_readme_lists_the_stages(self):
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        for s in e2e.STAGES:
+            self.assertIn(f"| {s.name} | {s.what} |", readme)
 
     def test_with_needs(self):
         self.assertEqual(e2e.with_needs(["pairing steps"]), {"pairing steps", "pump found", "app starts"})
