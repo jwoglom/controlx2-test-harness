@@ -20,5 +20,6 @@ jobs:
           L=$(find a -name logcat.txt); wc -l "$L"
           echo "=== lifecycle"
           grep -nE "ActivityManager|ActivityTaskManager|WindowManager|AndroidRuntime|ANR|am_|Input channel" "$L" | grep -iE "controlx2|ANR|FATAL|not respond" | grep -E " 00:5[789]:" | cut -c1-260 | head -120
-          echo "=== app around the lost tap"
-          grep -E " 00:57:[3-5]| 00:58:" "$L" | grep -E "CX2|InputDispatcher|Choreographer|Timber|BolusW|PERF|lowmemory" | cut -c1-220 | head -120
+          echo "=== bolus"
+          grep -E " 00:57:[3-5]| 00:58:0" "$L" | grep -iE "BolusPerm|bolus.*(window|dialog|screen|button|request)|Skipped|Davey|slow (dispatch|deliver)|MotionEvent|dropp|InputDispatcher|ANR|Choreographer|Background concurrent|Long monitor" | grep -v "DETERMINE\|AUTH_KEY" | cut -c1-230 | head -90
+          find a -name steps.jsonl -o -name "steps*" | head; grep -h "" $(find a -name "steps.jsonl") | grep -E "00:5[78]|bolus|Deliver" | cut -c1-260 | head -30
