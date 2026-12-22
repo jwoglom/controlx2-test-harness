@@ -1,0 +1,24 @@
+name: Read a run's log
+on:
+  push:
+    branches: [tmp/read-log]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: controlx2-e2e-50938801058
+          run-id: 50938801058
+          github-token: ${{ github.token }}
+          path: a
+      - run: |
+          L=$(find a -name logcat.txt); wc -l "$L"
+          echo "=== lifecycle"
+          grep -nE "ActivityManager|ActivityTaskManager|WindowManager|AndroidRuntime|ANR|am_|Input channel" "$L" | grep -iE "controlx2|ANR|FATAL|not respond" | grep -E " 00:5[789]:" | cut -c1-260 | head -120
+          echo "=== app around the lost tap"
+          grep -E " 00:57:[3-5]| 00:58:" "$L" | grep -E "CX2|InputDispatcher|Choreographer|Timber|BolusW|PERF|lowmemory" | cut -c1-220 | head -120
